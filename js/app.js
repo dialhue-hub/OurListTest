@@ -2,6 +2,7 @@ import * as S from './store.js';
 import { TEMPLATES, COLORS, NOTE_COLORS, LIST_ICONS } from './templates.js';
 import * as Music from './music.js';
 import * as Geo from './places.js';
+import { APP_VERSION } from './config.js';
 
 /* ============ utilidades ============ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -163,9 +164,16 @@ function listView(list) {
 
   let content;
   if (mode === 'map') {
-    const withLoc = items.filter(i => Geo.hasCoords(i.place)).length;
-    content = `<div id="map"></div><p class="hint center" style="margin-top:10px">${withLoc} de ${items.length} con ubicación en el mapa</p>`;
-    after = () => initMap(items);
+    const pinned = items.filter(i => Geo.hasCoords(i.place));
+    const missing = items.filter(i => i.place && !Geo.hasCoords(i.place));
+    const noPlace = items.filter(i => !i.place).length;
+    content = `<div id="map"></div>
+      <div class="legend">${t.statuses.slice(0, 3).map((s, k) => `<span>${pinSvg(k, false, 17)} ${esc(s)}</span>`).join('')}<span>${pinSvg(1, true, 17)} aproximado</span></div>
+      ${missing.length ? `<div class="card unpinned"><b>${missing.length === 1 ? '1 lugar sin pin' : missing.length + ' lugares sin pin'}</b>
+        <div class="hint">Busco su ubicación automáticamente. Si no la encuentro, colócalo tú en el mapa.</div>
+        ${missing.map(i => `<div class="row"><span class="grow">${esc(i.title)}</span><button class="btn sm" data-act="edit-pin" data-id="${i.id}">📍 Colocar pin</button></div>`).join('')}</div>` : ''}
+      ${noPlace ? `<p class="hint center">${noPlace} sin lugar asignado (no aparecen en el mapa)</p>` : ''}`;
+    after = () => { initMap(items); autoPin(items); };
   } else if (items.length) {
     let n = 0;
     content = t.statuses.map(s => {
@@ -192,23 +200,87 @@ function listView(list) {
     ${content}`;
 }
 
-const SC = ['#D4A03C', '#4F7CAC', '#5E9C76'];
+/* ---- Pines: uno distinto por estado (Propuesto ? · Vamos → · Hecho ✓); punteado = ubicación aproximada ---- */
+const PIN_C = ['#D4A03C', '#4F7CAC', '#5E9C76'], PIN_G = ['?', '→', '✓'];
+function pinSvg(si, approx = false, w = 34) {
+  const c = PIN_C[si] || PIN_C[0], g = PIN_G[si] || '•';
+  return `<svg class="pinsvg${approx ? ' approx' : ''}" width="${w}" height="${Math.round(w * 44 / 34)}" viewBox="0 0 34 44" aria-hidden="true"><path d="M17 42C17 42 3 27 3 16a14 14 0 0 1 28 0c0 11-14 26-14 26z" fill="${c}" stroke="#fff" stroke-width="2.5"${approx ? ' stroke-dasharray="3 2.5"' : ''}/><circle cx="17" cy="16" r="8.6" fill="#fff"/><text x="17" y="21.2" text-anchor="middle" font-size="13" font-weight="800" font-family="system-ui,sans-serif" fill="${c}">${g}</text></svg>`;
+}
+const pinIcon = (si, approx) => L.divIcon({ className: 'pinwrap', html: pinSvg(si, approx), iconSize: [34, 44], iconAnchor: [17, 42], popupAnchor: [0, -38] });
+const statusIdx = it => { const t = T(listById(it.list)); return Math.min(2, Math.max(0, t.statuses.indexOf(it.status))); };
+
 function initMap(items) {
   const el = $('#map'); if (!el) return;
-  if (typeof L === 'undefined') { el.innerHTML = '<div class="empty">El mapa necesita conexión la primera vez.</div>'; return; }
+  if (typeof L === 'undefined') { el.innerHTML = '<div class="empty">No se pudo cargar el mapa. Revisa tu conexión y vuelve a abrir la app.</div>'; return; }
   map = L.map(el, { zoomControl: false }).setView([19.43, -99.13], 5);
   L.control.zoom({ position: 'topright' }).addTo(map);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
   const pts = [];
   for (const i of items.filter(x => Geo.hasCoords(x.place))) {
-    const t = T(listById(i.list)), c = SC[Math.max(0, t.statuses.indexOf(i.status)) % 3];
-    L.marker([i.place.lat, i.place.lng], {
-      icon: L.divIcon({ className: '', html: `<span class="pin" style="--c:${c}"></span>`, iconSize: [26, 26], iconAnchor: [13, 26], popupAnchor: [0, -26] })
-    }).addTo(map).bindPopup(`<strong>${esc(i.title)}</strong><br><span style="color:#8A7D75">${esc(i.status)}</span><br><button class="btn sm dark" data-act="open" data-id="${i.id}">Ver</button>`);
-    pts.push([i.place.lat, i.place.lng]);
+    const approx = !!i.place.approx;
+    L.marker([+i.place.lat, +i.place.lng], { icon: pinIcon(statusIdx(i), approx), riseOnHover: true })
+      .addTo(map)
+      .bindPopup(`<strong>${esc(i.title)}</strong><br><span style="color:#8A7D75">${esc(i.status)}${approx ? ' · ubicación aproximada' : ''}</span><br>
+        <button class="btn sm dark" data-act="open" data-id="${i.id}">Ver</button>${approx ? ` <button class="btn sm" data-act="edit-pin" data-id="${i.id}">Ajustar</button>` : ''}`);
+    pts.push([+i.place.lat, +i.place.lng]);
   }
-  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
-  setTimeout(() => map && map.invalidateSize(), 50);
+  if (pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 15 });
+  setTimeout(() => map && map.invalidateSize(), 60);
+}
+
+// Busca coordenadas (una sola vez por lugar) para los que no tienen pin
+let autoPinning = false;
+async function autoPin(items) {
+  if (autoPinning) return;
+  autoPinning = true;
+  try {
+    for (const i of items) {
+      const cur = S.state.items[i.id], p = cur?.place;
+      if (!p || Geo.hasCoords(p) || p.geoTried) continue;
+      const hit = await Geo.geocodeLadder(p);
+      if (S.state.items[i.id]) S.saveItem({ id: i.id, place: { ...p, ...(hit ? { lat: hit.lat, lng: hit.lng, approx: hit.approx } : {}), geoTried: true } });
+    }
+  } finally { autoPinning = false; }
+}
+
+/* ---- Herramienta para colocar / ajustar el pin a mano (dentro del formulario) ---- */
+let pinMap = null, pinMarker = null;
+function destroyPinMap() { if (pinMap) { pinMap.remove(); pinMap = null; pinMarker = null; } }
+async function startPinMap() {
+  const box = $('#pinmap'); if (!box) return;
+  box.hidden = false;
+  if (typeof L === 'undefined') { toast('El mapa no está disponible'); return; }
+  destroyPinMap();
+  const p = draft.place, title = ($('input[name=title]')?.value || '').trim();
+  let c = null, zoom = 17;
+  if (Geo.hasCoords(p)) c = [+p.lat, +p.lng];
+  else if (p || title) {
+    toast('Buscando la zona…');
+    const hit = await Geo.geocodeLadder(p || { name: title, address: '' });
+    if (hit) { c = [hit.lat, hit.lng]; zoom = hit.approx ? 15 : 17; }
+  }
+  if (!c) {
+    const any = Object.values(S.state.items).find(i => Geo.hasCoords(i.place));
+    c = any ? [+any.place.lat, +any.place.lng] : [19.43, -99.13]; zoom = any ? 12 : 5;
+  }
+  pinMap = L.map($('.pinmap-box', box)).setView(c, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(pinMap);
+  const setPin = ll => {
+    const base = draft.place || { name: ($('input[name=title]')?.value || '').trim() || 'Lugar', address: '', source: 'manual' };
+    draft.place = { ...base, lat: +ll.lat.toFixed(6), lng: +ll.lng.toFixed(6), approx: false, geoTried: true };
+    if (!pinMarker) {
+      pinMarker = L.marker(ll, { draggable: true, icon: pinIcon(1, false) }).addTo(pinMap);
+      pinMarker.on('dragend', () => setPin(pinMarker.getLatLng()));
+    } else pinMarker.setLatLng(ll);
+    $('#pchip').innerHTML = placeChipHTML();
+  };
+  if (Geo.hasCoords(p)) {
+    pinMarker = L.marker(c, { draggable: true, icon: pinIcon(1, !!p.approx) }).addTo(pinMap);
+    pinMarker.on('dragend', () => setPin(pinMarker.getLatLng()));
+  }
+  pinMap.on('click', e => setPin(e.latlng));
+  setTimeout(() => pinMap && pinMap.invalidateSize(), 80);
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 /* ---- Fotos de lugares (Google Places): miniaturas y galería ---- */
@@ -231,8 +303,8 @@ function hydrate() {
 }
 
 /* ============ hojas modales ============ */
-function openSheet(fn, live = false) { sheet = { fn, live }; paintSheet(); }
-function closeSheet() { sheet = null; $('#sheet-root').innerHTML = ''; }
+function openSheet(fn, live = false) { destroyPinMap(); sheet = { fn, live }; paintSheet(); }
+function closeSheet() { destroyPinMap(); sheet = null; $('#sheet-root').innerHTML = ''; }
 function paintSheet() {
   const r = $('#sheet-root'), prev = $('.sheet', r)?.scrollTop || 0;
   if (!sheet) { r.innerHTML = ''; return; }
@@ -248,10 +320,11 @@ function detailHTML(id) {
   const list = listById(it.list), t = T(list), me = S.me();
   const top = t.song
     ? `${it.cover ? `<img class="hero-cover" src="${esc(it.cover)}" alt="">` : ''}<div class="center" style="margin-bottom:14px"><h2 style="margin-bottom:2px">${esc(it.title)}</h2><div style="color:var(--mute)">${esc(it.artist)}</div></div>`
-    : `${it.place?.id ? `<div class="gallery" data-gallery="${esc(it.place.id)}"></div>` : ''}<h2 style="margin-bottom:6px">${esc(it.title)}</h2>${it.place ? `<div style="color:var(--mute);margin-bottom:14px">📍 ${esc(it.place.name)}${it.place.address ? '<br><span style="font-size:13px">' + esc(it.place.address) + '</span>' : ''}</div>` : ''}`;
+    : `${it.place?.id ? `<div class="gallery" data-gallery="${esc(it.place.id)}"></div>` : ''}<h2 style="margin-bottom:6px">${esc(it.title)}</h2>${it.place ? `<div style="color:var(--mute);margin-bottom:14px">📍 ${esc(it.place.name)}${it.place.address ? '<br><span style="font-size:13px">' + esc(it.place.address) + '</span>' : ''}${it.place.approx ? '<br><span style="font-size:12px">Ubicación aproximada en el mapa</span>' : ''}</div>` : ''}`;
   const links = [];
   if (t.song) links.push(...Music.linksFor(it).map(l => `<a class="btn sm" href="${esc(l.url)}" target="_blank" rel="noopener">${l.name}${l.exact ? '' : ' 🔎'}</a>`));
   if (it.place) {
+    if (!Geo.hasCoords(it.place) || it.place.approx) links.push(`<button class="btn sm" data-act="edit-pin" data-id="${id}">📍 ${Geo.hasCoords(it.place) ? 'Ajustar pin' : 'Colocar pin'}</button>`);
     links.push(`<a class="btn sm" href="${esc(Geo.directionsUrl(it.place))}" target="_blank" rel="noopener">🧭 Cómo llegar</a>`);
     links.push(`<a class="btn sm" href="${esc(Geo.viewUrl(it.place))}" target="_blank" rel="noopener">🗺️ Ver en Google Maps</a>`);
   }
@@ -306,7 +379,9 @@ function itemFormHTML(listId, id) {
         <div class="row"><input id="pq" type="search" placeholder="Busca por nombre o pega un enlace de Maps" autocomplete="off" enterkeyhint="search" data-enter="place-search">
         <button class="btn dark sm" type="button" data-act="place-search">Buscar</button></div>
         <button class="btn sm" type="button" data-act="place-paste" style="align-self:flex-start">📋 Pegar enlace de Google Maps o Apple Maps</button>
-        <div id="presults" class="results"></div><div id="pchip">${placeChipHTML()}</div></div>` : ''}
+        <div id="presults" class="results"></div><div id="pchip">${placeChipHTML()}</div>
+        <button type="button" class="btn sm" data-act="pin-toggle" style="align-self:flex-start">📍 Colocar o ajustar el pin en el mapa</button>
+        <div id="pinmap" hidden><div class="pinmap-box"></div><div class="hint">Toca el mapa o arrastra el pin hasta el lugar exacto.</div></div></div>` : ''}
       ${t.link ? `<div class="field"><label>Enlace (opcional)</label><input name="link" type="url" value="${esc(it.link)}" placeholder="https://"></div>` : ''}
       ${t.date ? `<div class="field"><label>${esc(t.dateLabel)} (opcional)</label><input name="date" type="date" value="${esc(it.date)}"></div>` : ''}
       ${tagsField}
@@ -315,7 +390,7 @@ function itemFormHTML(listId, id) {
     </form>`;
 }
 const previewHTML = () => draft.cover ? `<div class="preview"><img src="${esc(draft.cover)}" alt=""><div class="hint">Portada asignada ✓<br>Si no eliges una, la busco al guardar.</div></div>` : '';
-const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || '').slice(0, 90))}${Geo.hasCoords(draft.place) ? '' : '<br>Sin pin en el mapa de la app (“Cómo llegar” sí funciona)'}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
+const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || '').slice(0, 90))}${Geo.hasCoords(draft.place) ? (draft.place.approx ? '<br>Ubicación aproximada: ajústala con el pin' : '<br>Pin colocado ✓') : '<br>Aún sin pin: lo buscaré al guardar o colócalo tú'}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
 
 /* ---- sorpréndeme ---- */
 function surpriseHTML() {
@@ -389,7 +464,7 @@ function settingsView() {
     <div class="section-title">Zona delicada</div>
     <div class="card"><div class="setting"><div>Borrar los datos de este teléfono<small>Empieza de cero aquí. Lo que ya esté en Drive no se borra.</small></div>
       <button class="btn sm danger" data-act="reset">Borrar</button></div></div>
-    <p class="hint center" style="margin-top:16px">Our List${S.IS_TEST ? ' · versión de pruebas' : ''}</p>`;
+    <p class="hint center" style="margin-top:16px">Our List v${APP_VERSION}${S.IS_TEST ? ' · versión de pruebas' : ''}</p>`;
 }
 
 function newListHTML() {
@@ -489,6 +564,8 @@ const acts = {
     const f = $('form[data-form=item]'); if (!f.title.value.trim()) f.title.value = draft.place.name;
   },
   'place-clear': () => { draft.place = null; $('#pchip').innerHTML = ''; },
+  'pin-toggle': () => { const b = $('#pinmap'); if (!b) return; if (!b.hidden) { b.hidden = true; destroyPinMap(); } else startPinMap(); },
+  'edit-pin': el => { const it = S.state.items[el.dataset.id]; openSheet(() => itemFormHTML(it.list, it.id)); setTimeout(() => acts['pin-toggle'](), 120); },
   surprise: el => { ui.sList = el.dataset.list || null; ui.sTag = ''; ui.pick = null; openSheet(surpriseHTML, true); },
   'surprise-again': () => { ui.pick = null; paintSheet(); },
   stag: el => { ui.sTag = el.dataset.v; ui.pick = null; paintSheet(); },
@@ -515,6 +592,11 @@ document.addEventListener('error', e => {
     img.replaceWith(ph);
   }
 }, true);
+document.addEventListener('paste', e => {
+  const el = e.target;
+  if (el.id === 'pq') setTimeout(() => { if (Geo.looksLikeLink(el.value) || Geo.extractLink(el.value)) acts['place-search'](); }, 60);
+  if (el.id === 'q') setTimeout(() => { if (/^https?:\/\//i.test(el.value.trim())) acts['song-search'](); }, 60);
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && sheet) closeSheet();
   if (e.key === 'Enter' && e.target.dataset?.enter) { e.preventDefault(); acts[e.target.dataset.enter](e.target); }
@@ -567,11 +649,20 @@ const forms = {
       }
       Object.assign(base, { cover, links });
     }
+    if (t.place && !draft.place) {
+      const q = ($('#pq')?.value || '').trim();
+      if (q) {
+        btn.textContent = 'Buscando lugar…';
+        const r = (Geo.looksLikeLink(q) || Geo.extractLink(q)) ? await Geo.resolveLink(q) : null;
+        draft.place = r?.place || { name: q, address: '', lat: null, lng: null, source: 'manual' };
+      }
+    }
     if (t.place) base.place = draft.place || null;
     if (t.date) base.date = d.date || '';
     if (t.link) base.link = (d.link || '').trim();
-    if (id) S.saveItem({ id, ...base }); else S.newItem(listId, { ...base, status: t.statuses[0] });
+    const saved = id ? S.saveItem({ id, ...base }) : S.newItem(listId, { ...base, status: t.statuses[0] });
     closeSheet(); toast('Guardado ✓');
+    if (t.place && saved.place && !Geo.hasCoords(saved.place)) autoPin([saved]);
   }
 };
 document.addEventListener('submit', e => {
@@ -605,6 +696,11 @@ window.addEventListener('offline', () => toast('Sin conexión: todo se guarda en
 window.addEventListener('online', () => toast('De vuelta en línea'));
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (sheet) toast('Hay una versión nueva: se aplicará al cerrar esta ventana'); else location.reload();
+  });
 }
 applyTestEnv();
 render();

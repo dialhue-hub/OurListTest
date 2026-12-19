@@ -5,3 +5,6 @@
 //   Vacía = solo se leen enlaces largos, coordenadas y búsquedas por nombre.
 export const GOOGLE_API_KEY = '';
 export const RESOLVER_URL = 'https://ourlist-links.dialhue-228.workers.dev';
+
+// Versión visible en Ajustes (sirve para saber qué versión está corriendo cada teléfono)
+export const APP_VERSION = '0.4.0';

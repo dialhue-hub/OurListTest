@@ -249,3 +249,16 @@ body.is-test { --accent: #3D5A80; }
 .welcome p + p { margin-top: 10px; }
 
 #toast { width: max-content; text-align: center; }
+
+/* ---------- Pines del mapa (uno por estado) ---------- */
+.pinwrap { background: none; border: 0; }
+.pinsvg { display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .35)); }
+.pinsvg.approx { opacity: .8; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; margin-top: 12px; font-size: 13px; color: var(--mute); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend .pinsvg { filter: none; }
+.unpinned { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.unpinned .row { padding-top: 6px; border-top: 1px solid var(--line); }
+.pinmap-box { height: 280px; border-radius: 16px; overflow: hidden; margin: 8px 0 6px; box-shadow: var(--shadow); }
+
+#map { height: 52dvh; min-height: 320px; }

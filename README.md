@@ -55,3 +55,10 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - URL: https://ourlist-links.dialhue-228.workers.dev (Cloudflare Worker `ourlist-links`, cuenta del usuario; subdominio de cuenta `dialhue-228`, solo cambiable desde el panel de Cloudflare).
 - Probado contra un enlace real `maps.app.goo.gl`: desde servidores de Cloudflare Google intercala `google.com/sorry/index?continue=…`; el worker y `linkparse.js` lo desenvuelven. Los enlaces de Google traen **nombre y dirección pero no coordenadas**; el pin exacto y las fotos requieren la clave de Places. Sin ella, un resultado de OSM solo se acepta si coincide el nombre (nunca se pone un pin en la calle).
 - Redesplegar: `cd worker && npx wrangler deploy` (la sesión se abre con `npx wrangler login`).
+
+## v0.4
+- **Service worker "red primero":** los archivos de la app siempre se piden a la red (con revalidación) y el caché solo es respaldo sin conexión; antes servía la versión vieja primero y el teléfono podía quedarse con mensajes ya corregidos. Al activarse una versión nueva la app se recarga sola (o avisa si hay una ventana abierta). La versión se ve al final de Ajustes (`APP_VERSION` en `js/config.js`).
+- **Leaflet local** (`vendor/leaflet/`): el mapa ya no depende de un CDN.
+- **Pines:** uno distinto por estado (Propuesto `?` ámbar · Vamos `→` azul · Hecho `✓` verde), punteado si la ubicación es aproximada, con leyenda.
+- **Siempre un pin:** `geocodeLadder` (places.js) busca nombre+dirección → dirección → colonia/ciudad en OSM; si solo acierta la zona, el pin es aproximado. Un nombre sin dirección NO se geocodifica (puede coincidir con otro país). Si no se logra, el lugar aparece en "sin pin" con botón **Colocar pin**, y la herramienta de pin a mano (tocar o arrastrar) está en el formulario y en el detalle.
+- Pegar un enlace busca solo (no hace falta pulsar Buscar) y, al guardar, lo escrito en el campo de lugar se resuelve aunque no se haya pulsado nada.

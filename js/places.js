@@ -52,6 +52,39 @@ async function googleMatch(place) {
   return best && dist(best) < 400 ? best : null;
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/**
+ * Intenta SIEMPRE conseguir coordenadas para un lugar que no las tiene (sin necesitar clave de Google):
+ *   1) por nombre + dirección (si el nombre coincide, el pin es exacto)
+ *   2) por dirección, y luego por colonia / ciudad (pin APROXIMADO: approx = true)
+ * Devuelve { lat, lng, approx } o null.
+ */
+export async function geocodeLadder(place) {
+  // Un nombre suelto (sin dirección) puede coincidir con cualquier país: no se adivina, se deja para colocarlo a mano.
+  if (!(place.address || '').trim()) return null;
+  const parts = (place.address || '').split(',').map(x => x.trim()).filter(Boolean);
+  const rest = parts.length && flat(parts[0]) === flat(place.name) ? parts.slice(1) : parts; // dirección sin el nombre
+  const tries = [];
+  if (place.name) tries.push({ q: textQuery(place), exact: true });
+  if (rest.length) tries.push({ q: rest.join(', '), exact: false });
+  if (rest.length > 2) tries.push({ q: rest.slice(1).join(', '), exact: false });
+  if (rest.length > 3) tries.push({ q: rest.slice(-3).join(', '), exact: false });
+  if (rest.length > 2) tries.push({ q: rest.slice(-2).join(', '), exact: false });
+  if (!tries.length && place.name) tries.push({ q: place.name, exact: false });
+  const seen = new Set();
+  for (const t of tries) {
+    if (seen.has(t.q)) continue; seen.add(t.q);
+    try {
+      const res = await osmSearch(t.q);
+      const pick = t.exact ? res.find(o => { const a = flat(o.name), b = flat(place.name); return a && b && (a.includes(b) || b.includes(a)); }) : res[0];
+      if (pick && hasCoords(pick)) return { lat: pick.lat, lng: pick.lng, approx: !t.exact };
+    } catch {}
+    await sleep(1100); // respeto al límite de Nominatim (1 consulta por segundo)
+  }
+  return null;
+}
+
 /** Texto pegado → { place } | { error } . Acepta enlaces de Google Maps / Apple Maps / Waze / OSM / geo: y coordenadas. */
 export async function resolveLink(text) {
   text = String(text || '').trim();
@@ -77,16 +110,9 @@ export async function resolveLink(text) {
     address: r.address || '', lat: r.lat ?? null, lng: r.lng ?? null, source: 'link'
   };
   if (hasGoogle()) { try { const g = await googleMatch(place); if (g) place = g; } catch {} }
-  else if (!hasCoords(place) && r.name) {
-    // Sin Google solo acepto un resultado de OSM si es EL MISMO lugar (mismo nombre); si solo encuentra la calle, no invento un pin.
-    const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-    const city = (r.address || '').split(',').slice(-3).join(',');
-    for (const q of [[r.name, r.address].filter(Boolean).join(', '), `${r.name}, ${city}`]) {
-      try {
-        const hit = (await osmSearch(q)).find(o => { const a = norm(o.name), b = norm(r.name); return a && b && (a.includes(b) || b.includes(a)); });
-        if (hit) { place = { ...hit, name: r.name, address: r.address || hit.address }; break; }
-      } catch {}
-    }
+  if (!hasCoords(place)) {
+    const hit = await geocodeLadder(place);
+    if (hit) place = { ...place, lat: hit.lat, lng: hit.lng, approx: hit.approx };
   }
   if (!hasCoords(place) && !place.name) return { error: 'Ese enlace no trae un lugar que pueda leer.' };
   return { place };
