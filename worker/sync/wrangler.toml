@@ -1,0 +1,25 @@
+# Producción (la app real): wrangler deploy
+name = "ourlist-sync"
+main = "index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+ORIGINS = "https://dialhue-hub.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ourlist-sync"
+database_id = "3c454f7c-3541-4a79-8a3c-aeb77eb79c9e"
+
+# Pruebas (la app de pruebas y localhost): wrangler deploy --env test
+[env.test]
+name = "ourlist-sync-test"
+
+[env.test.vars]
+ORIGINS = "https://dialhue-hub.github.io,http://localhost:8765"
+
+[[env.test.d1_databases]]
+binding = "DB"
+database_name = "ourlist-sync-test"
+database_id = "32de9dee-c850-4586-884b-3f44b4a2cbae"

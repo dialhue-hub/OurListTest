@@ -68,3 +68,12 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - Vista **Ranking** en Planes (y en listas libres): "Siguiente plan sugerido", ranking por afinidad (desempate: el más antiguo), sección "Faltan votos" con calificación rápida. Los "Hecho" no entran. **Sorpréndeme** elige al azar ponderado por afinidad.
 - `item.ratings = { [idPersona]: 1..5 }` (se sincroniza como parte del elemento).
 - **Autoactualización:** al volver a la app se compara `APP_VERSION` del servidor con la que corre y se recarga una vez; botón "Actualizar" en Ajustes (borra solo el caché de la app, no los datos). SUBIR `APP_VERSION` en cada release.
+
+## v0.6 — Sincronización propia (Cloudflare Worker + D1)
+Reemplaza al plan de Google Drive: el login de Google dentro de una PWA instalada en iPhone es frágil (popups/redirecciones, tokens de 1 h), y un servidor propio da el límite de 2 personas de forma real.
+- **Servidor:** `worker/sync/` (index.js + schema.sql + wrangler.toml). Dos despliegues con bases D1 separadas: `ourlist-sync-test` (app de pruebas y localhost) y `ourlist-sync` (app real). URLs en `js/config.js` → `SYNC_URLS`. Desplegar: `cd worker/sync && npx wrangler deploy --env test` / `npx wrangler deploy`. Esquema: `npx wrangler d1 execute <db> [--env test] --remote --file=schema.sql`.
+- **Identidad sin cuentas:** cada teléfono genera un token secreto (el servidor guarda solo su hash). **Máximo 2 miembros por cuaderno**, garantizado en el servidor. Entra la segunda persona con un **código de invitación** (un solo uso, 7 días). Cambio/pérdida de teléfono: **código de recuperación** (15 min; lo puede generar la propia persona o su pareja); el teléfono anterior queda desvinculado (401).
+- **Reglas en el servidor:** cada quien escribe solo su perfil, su nota y SUS reacciones/calificaciones; el autor (`by`) no se puede falsificar; documentos viejos no pisan lo nuevo; relojes adelantados se recortan; límite de intentos por IP en códigos.
+- **Cliente:** `js/sync.js`. Primero sin conexión: los cambios se envían (docs con `updated` > `pushedAt`) y se reciben por cursor; cada 15 s, al volver a la app y al recuperar internet. Fusión por elemento (gana lo más reciente) y reacciones/calificaciones por persona (`store.applyDocs`).
+- **Pruebas** (scratchpad, no versionadas): servidor 31/31 (incluye trampas), dos teléfonos aislados de punta a punta 18/18, sin conexión + ediciones simultáneas 11/11.
+- Los datos viven en la base D1 de la cuenta Cloudflare del usuario (no están cifrados de extremo a extremo).

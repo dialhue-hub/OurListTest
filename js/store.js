@@ -7,7 +7,7 @@ import { DEFAULT_LISTS, COLORS } from './templates.js';
 export const IS_TEST = /test/i.test(location.pathname) || ['localhost', '127.0.0.1'].includes(location.hostname);
 const KEY = IS_TEST ? 'ourlist.test.v1' : 'cuaderno.v1';
 const ME_KEY = IS_TEST ? 'ourlist.test.me' : 'cuaderno.me';
-const EXTRA_KEYS = ['ourlist.photos'];
+const EXTRA_KEYS = ['ourlist.photos', 'ourlist.sync', 'ourlist.test.sync'];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 const now = () => new Date().toISOString();
@@ -30,10 +30,15 @@ const subs = new Set();
 export const subscribe = f => (subs.add(f), () => subs.delete(f));
 const emit = () => subs.forEach(f => f());
 
-function commit() {
+const localSubs = new Set();
+// Se avisa SOLO de cambios hechos en este teléfono (no de los que llegan de la nube), para poder enviarlos
+export const onLocalChange = f => (localSubs.add(f), () => localSubs.delete(f));
+
+function commit(local = true) {
   state.updated = now();
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('No se pudo guardar', e); }
   emit();
+  if (local) localSubs.forEach(f => f());
 }
 
 /* ---------------- Identidad ----------------
@@ -45,21 +50,25 @@ export const me = () => {
   const id = localStorage.getItem(ME_KEY);
   return id && state.profiles[id] ? id : null;
 };
+// Identidad guardada en este teléfono, aunque su perfil todavía no haya llegado de la nube (recuperación de cuenta)
+export const myId = () => localStorage.getItem(ME_KEY);
 export const other = () => profileIds().find(id => id !== me()) || null;
 export const isFull = () => profileIds().length >= 2;
 // Un teléfono sin identidad en un cuaderno que ya tiene dos personas NO puede entrar.
 export const blocked = () => !me() && isFull();
 export const takenColors = () => Object.entries(state.profiles).filter(([id]) => id !== me()).map(([, p]) => p.color);
 
-export function register({ name, color }) {
+export function register({ name, color }, forcedId) {
   if (me()) return me();
   if (isFull()) throw new Error('full');
-  const id = localStorage.getItem(ME_KEY) || uid();
+  const id = forcedId || localStorage.getItem(ME_KEY) || uid();
   state.profiles[id] = { name, color, joined: now(), updated: now() };
   localStorage.setItem(ME_KEY, id);
   commit();
   return id;
 }
+// Teléfono nuevo: recupera la identidad de alguien que ya estaba en el cuaderno (su perfil llega con la sincronización)
+export function adoptIdentity(id) { localStorage.setItem(ME_KEY, id); emit(); }
 export function updateMe({ name, color }) {
   const p = state.profiles[me()];
   if (!p) return;
@@ -106,9 +115,57 @@ export function rate(id, n) {
 export function setNote(text, color) { state.notes[me()] = { text, color, updated: now() }; commit(); }
 
 /* ---------------- Listas ---------------- */
-export function addList(l) { const list = { id: uid(), ...l }; state.lists.push(list); commit(); return list; }
+export function addList(l) { const list = { id: uid(), updated: now(), ...l }; state.lists.push(list); commit(); return list; }
 
-/* ---------------- Fusión (importar / Drive): gana lo más reciente ---------------- */
+/* ---------------- Sincronización con la nube ---------------- */
+// Documentos propios cambiados desde `iso` (lo que hay que enviar). El servidor solo admite lo tuyo en perfil/nota.
+export function docsSince(iso) {
+  const docs = [], mine = me();
+  for (const it of Object.values(state.items)) if ((it.updated || '') > iso) docs.push({ kind: 'item', id: it.id, data: it });
+  if (mine && state.notes[mine] && (state.notes[mine].updated || '') > iso) docs.push({ kind: 'note', id: mine, data: state.notes[mine] });
+  if (mine && state.profiles[mine] && (state.profiles[mine].updated || '') > iso) docs.push({ kind: 'profile', id: mine, data: state.profiles[mine] });
+  for (const l of state.lists) if ((l.updated || '') > iso) docs.push({ kind: 'list', id: l.id, data: l });
+  return docs;
+}
+
+// Gana lo más reciente; las reacciones y calificaciones se combinan por persona
+// (lo tuyo manda desde este teléfono, lo de la otra persona manda lo que viene de la nube).
+function mergeItem(local, remote) {
+  if (!local) return remote;
+  const rNewer = (remote.updated || '') > (local.updated || '');
+  const out = { ...(rNewer ? remote : local) };
+  const mine = me();
+  for (const f of ['reactions', 'ratings']) {
+    const L = local[f] || {}, R = remote[f] || {}, m = {};
+    for (const k of new Set([...Object.keys(L), ...Object.keys(R)])) m[k] = k === mine ? (k in L ? L[k] : R[k]) : (k in R ? R[k] : L[k]);
+    out[f] = m;
+  }
+  return out;
+}
+
+export function applyDocs(docs) {
+  let changed = false;
+  for (const { kind, id, data } of docs || []) {
+    if (kind === 'item') {
+      const m = mergeItem(state.items[id], data);
+      if (JSON.stringify(m) !== JSON.stringify(state.items[id])) { state.items[id] = m; changed = true; }
+    } else if (kind === 'note') {
+      const cur = state.notes[id];
+      if (!cur || (data.updated || '') > (cur.updated || '')) { state.notes[id] = data; changed = true; }
+    } else if (kind === 'profile') {
+      const cur = state.profiles[id];
+      if (!cur || (data.updated || '') > (cur.updated || '')) { state.profiles[id] = data; changed = true; }
+    } else if (kind === 'list') {
+      const i = state.lists.findIndex(l => l.id === id);
+      if (i < 0) { state.lists.push(data); changed = true; }
+      else if ((data.updated || '') > (state.lists[i].updated || '')) { state.lists[i] = data; changed = true; }
+    }
+  }
+  if (changed) { fixColors(); commit(false); }
+  return changed;
+}
+
+/* ---------------- Fusión (importar un respaldo): gana lo más reciente ---------------- */
 function fixColors() {
   const ids = profileIds();
   if (ids.length < 2) return;

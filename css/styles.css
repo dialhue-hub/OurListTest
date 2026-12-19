@@ -290,3 +290,12 @@ body.is-test { --accent: #3D5A80; }
 .rk-title { text-align: left; display: flex; flex-direction: column; }
 .rk-title .t { font: 700 17px/1.2 var(--serif); }
 .rk-title .s { font-size: 13px; color: var(--mute); }
+
+/* ---------- Asistente y sincronización ---------- */
+.bigpick span:first-child { font-size: 26px; }
+.linkbtn { color: var(--mute); text-decoration: underline; font-size: 14px; padding: 4px 0; }
+.codein { text-transform: uppercase; letter-spacing: .14em; font: 700 20px var(--sans); text-align: center; }
+.formerr { color: #C0392B; font-size: 14px; min-height: 0; text-align: center; }
+.formerr:empty { display: none; }
+.syncpill { font-size: 12px; color: var(--mute); margin-left: 6px; }
+.codebox { font: 700 34px/1.1 var(--serif); letter-spacing: .12em; text-align: center; padding: 22px 10px; border-radius: 18px; background: var(--soft); user-select: all; -webkit-user-select: all; }

@@ -7,4 +7,10 @@ export const GOOGLE_API_KEY = '';
 export const RESOLVER_URL = 'https://ourlist-links.dialhue-228.workers.dev';
 
 // Versión visible en Ajustes (sirve para saber qué versión está corriendo cada teléfono)
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.6.0';
+
+// Servidores de sincronización (Cloudflare). La app de pruebas y la real usan bases de datos distintas.
+export const SYNC_URLS = {
+  test: 'https://ourlist-sync-test.dialhue-228.workers.dev',
+  prod: 'https://ourlist-sync.dialhue-228.workers.dev'
+};

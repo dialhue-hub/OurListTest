@@ -4,6 +4,7 @@ import * as Music from './music.js';
 import * as Geo from './places.js';
 import { APP_VERSION } from './config.js';
 import * as Rank from './rank.js';
+import * as Sync from './sync.js';
 
 /* ============ utilidades ============ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -44,7 +45,7 @@ const ICON = {
 };
 
 /* ============ estado de interfaz ============ */
-const ui = { tab: 'home', mode: {}, status: {}, tag: {}, sTag: '', pick: null, sList: null };
+const ui = { wiz: 'welcome', busy: false, codeInfo: null, tab: 'home', mode: {}, status: {}, tag: {}, sTag: '', pick: null, sList: null };
 let map = null, after = null, sheet = null, draft = {};
 const root = $('#app');
 
@@ -52,7 +53,7 @@ const root = $('#app');
 function render() {
   if (map) { map.remove(); map = null; }
   after = null;
-  if (!S.me()) { root.innerHTML = S.blocked() ? blockedView() : setupView(); return; }
+  if (!S.me()) { root.innerHTML = S.blocked() ? blockedView() : wizardView(); return; }
 
   const lists = S.state.lists;
   if (ui.tab !== 'home' && ui.tab !== 'settings' && !listById(ui.tab)) ui.tab = 'home';
@@ -70,23 +71,45 @@ function render() {
     `<button data-act="tab" data-tab="${t.id}" aria-current="${t.id === ui.tab}"><span class="ico" ${t.raw ? 'style="filter:none"' : ''}>${t.ico}</span><span class="lbl">${esc(t.lbl)}</span></button>`).join('')}</nav>`;
   if (after) after();
   hydrate();
+  paintSync();
 }
 
-/* ============ registro de cada persona ============ */
-function setupView() {
-  const taken = S.takenColors();
-  const first = COLORS.find(c => !taken.includes(c));
-  return `<form class="welcome" data-form="setup">
-    <div><div class="logo">Our List</div><h1>Hola.<br>¿Cómo te llamas?</h1>
+/* ============ asistente de inicio ============ */
+const colorField = (sel) => { const taken = S.takenColors(); return `<div class="field"><label>Tu color</label>${swatches('color', sel && !taken.includes(sel) ? sel : COLORS.find(c => !taken.includes(c)), taken)}</div>`; };
+const errMsg = e => e.offline ? 'Necesitas internet para conectar.'
+  : e.data?.full ? 'Este cuaderno ya tiene dos personas.'
+  : e.status === 404 ? 'Ese código no existe, ya se usó o venció.'
+  : e.status === 429 ? 'Demasiados intentos. Espera unos minutos.'
+  : (e.message || 'No pude conectar.');
+
+function wizardView() {
+  const w = ui.wiz || 'welcome', D = ui.draft || {};
+  const back = `<button type="button" class="linkbtn" data-act="wiz" data-to="welcome">← Volver</button>`;
+  const err = `<div class="formerr" id="wizerr" role="alert"></div>`;
+  if (ui.busy) return `<div class="welcome"><div><div class="logo">Our List</div><h1>Conectando…</h1><p>Un momento.</p></div></div>`;
+  if (w === 'welcome') return `<div class="welcome"><div><div class="logo">Our List</div><h1>Un cuaderno<br>para dos.</h1>
       <p>Planes, lugares y música para compartir de a dos.</p></div>
-    <div class="card stack">
-      <div class="field"><label>Tu nombre</label><input name="name" required maxlength="24" autocomplete="given-name" autofocus></div>
-      <div class="field"><label>Tu color</label>${swatches('color', first, taken)}</div>
+    <div class="stack">
+      <button class="bigpick" data-act="wiz" data-to="create"><span>✨</span> Crear nuestro cuaderno</button>
+      <button class="bigpick" data-act="wiz" data-to="join"><span>🔑</span> Me invitaron (tengo un código)</button>
+      <button class="bigpick" data-act="wiz" data-to="recover"><span>📱</span> Recuperar mi cuenta en este teléfono</button>
     </div>
-    <button class="btn primary block">Entrar</button>
-    <p class="hint center">Se crea un identificador único para ti en este teléfono. Cuando la otra persona entre desde el suyo, quedarán vinculados.</p>
-  </form>`;
+    <p class="hint center"><button class="linkbtn" data-act="wiz" data-to="local">Usar solo en este teléfono, sin conectar</button></p></div>`;
+  if (w === 'recover') return `<form class="welcome" data-form="wiz-recover"><div>${back}<div class="logo" style="margin-top:14px">Our List</div><h1>Recuperar mi cuenta</h1>
+      <p>Pídele a tu persona que abra <b>Ajustes → Sincronización → Recuperar o vincular otro teléfono</b> y te genere un código. Vale 15 minutos.</p></div>
+    <div class="card stack"><div class="field"><label>Código de recuperación</label><input name="code" class="codein" required autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX" value="${esc(D.code)}"></div></div>
+    ${err}<button class="btn primary block">Recuperar</button></form>`;
+  const titles = { create: ['Crear nuestro cuaderno', 'Tú empiezas y luego invitas a tu persona con un código.'], join: ['Me invitaron', 'Escribe el código que te dieron y cómo quieres que te vean.'], local: ['Solo en este teléfono', 'No se comparte con nadie. Podrás conectarlo después desde Inicio.'] };
+  return `<form class="welcome" data-form="wiz-${w}"><div>${back}<div class="logo" style="margin-top:14px">Our List</div><h1>${titles[w][0]}</h1><p>${titles[w][1]}</p></div>
+    <div class="card stack">
+      ${w === 'join' ? `<div class="field"><label>Código de invitación</label><input name="code" class="codein" required autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX" value="${esc(D.code)}"></div>` : ''}
+      <div class="field"><label>Tu nombre</label><input name="name" required maxlength="24" autocomplete="given-name" value="${esc(D.name)}"></div>
+      ${colorField(D.color)}
+    </div>
+    ${err}<button class="btn primary block">${w === 'create' ? 'Crear cuaderno' : w === 'join' ? 'Entrar' : 'Empezar'}</button>
+    ${w !== 'local' ? '<p class="hint center">Se crea una llave secreta que se queda en este teléfono. No hay contraseñas ni cuentas.</p>' : ''}</form>`;
 }
+
 function blockedView() {
   return `<div class="welcome"><div><div class="logo">Our List</div><div class="lock">🔒</div><h1>Este cuaderno ya está completo</h1>
     <p>Our List es de dos personas y ya están registradas, así que no se puede entrar desde este teléfono.</p>
@@ -105,9 +128,13 @@ function homeView() {
 
   let postit;
   if (!ot) {
-    postit = `<div class="card invite"><div class="big">💌</div><h3>Aún estás tú solo/a por aquí</h3>
-      <p>Comparte el enlace para que la otra persona entre desde su teléfono. Sus notas aparecerán aquí.</p>
-      <button class="btn dark sm" data-act="invite">Compartir enlace</button></div>`;
+    postit = Sync.connected()
+      ? `<div class="card invite"><div class="big">💌</div><h3>Aún estás tú solo/a por aquí</h3>
+        <p>Genera un código y compártelo con tu persona: con él entra desde su teléfono. Sus notas aparecerán aquí.</p>
+        <button class="btn dark sm" data-act="sync-invite">Generar código de invitación</button></div>`
+      : `<div class="card invite"><div class="big">☁️</div><h3>Conecta tu cuaderno</h3>
+        <p>Para compartirlo con tu persona y no perder nada si cambias de teléfono.</p>
+        <div class="row" style="justify-content:center"><button class="btn dark sm" data-act="sync-create">Crear cuaderno compartido</button><button class="btn sm" data-act="sync-join">Tengo un código</button></div></div>`;
   } else {
     const n = S.state.notes[ot];
     postit = `<div class="postit solo ${n?.text ? '' : 'empty'}" style="--pc:${n?.color || NOTE_COLORS[0]}">
@@ -117,8 +144,10 @@ function homeView() {
   }
 
   return `<div class="head"><div><h1>${hello}, ${esc(prof(me).name)}</h1>
-      <div class="sub">${new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}</div></div></div>
+      <div class="sub">${new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })} <span class="syncpill" data-syncstat="short"></span></div></div></div>
     ${postit}
+    ${!Sync.connected() && ot ? `<div class="card invite" style="padding:16px"><p style="margin:0 0 10px">☁️ Este teléfono aún no está conectado a la nube.</p>
+      <div class="row" style="justify-content:center"><button class="btn dark sm" data-act="sync-create">Crear cuaderno compartido</button><button class="btn sm" data-act="sync-join">Tengo un código</button></div></div>` : ''}
     <button class="notebtn" data-act="note-edit">✏️ <span>${mine?.text ? 'Cambiar mi nota para ' : 'Dejarle una nota a '}${esc(otherName())}</span>${mine?.text ? '<small>pegada ✓</small>' : ''}</button>
     ${canSurprise ? `<button class="bigpick surprise" data-act="surprise" data-list=""><span style="font-size:30px">🎲</span> Sorpréndeme</button>` : ''}
     <div class="section-title">Lo último</div>
@@ -481,6 +510,38 @@ function noteFormHTML() {
     </form>`;
 }
 
+/* ---- códigos (invitación / recuperación) ---- */
+function codeSheetHTML() {
+  const c = ui.codeInfo; if (!c) return '';
+  return `<h2>${esc(c.title)}</h2><div class="stack">
+    <div class="codebox">${esc(c.code)}</div>
+    <div class="hint center">${esc(c.note)}</div>
+    <div class="row"><button class="btn grow" data-act="copy-code">Copiar</button><button class="btn primary grow" data-act="share-code">Compartir</button></div></div>`;
+}
+const joinSheetHTML = () => `<h2>Tengo un código</h2><form class="stack" data-form="sync-join">
+  <div class="field"><label>Código de invitación</label><input name="code" class="codein" required autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX"></div>
+  <div class="hint">Se unirá este teléfono, con tu perfil actual, al cuaderno de la otra persona.</div>
+  <div class="formerr" id="wizerr" role="alert"></div><button class="btn primary block">Conectar</button></form>`;
+const transferSheetHTML = () => `<h2>Recuperar o vincular</h2><div class="stack">
+  <p class="hint" style="margin:0">Genera un código de un solo uso (vale 15 minutos). Quien lo escriba en un teléfono nuevo, desde "Recuperar mi cuenta", tomará esa identidad y <b>el teléfono anterior dejará de sincronizar</b>.</p>
+  <button class="btn block" data-act="sync-transfer-go" data-for="${S.me()}">Código para mí (cambio de teléfono)</button>
+  ${S.other() ? `<button class="btn block" data-act="sync-transfer-go" data-for="${S.other()}">Código para ${esc(otherName())} (perdió su teléfono)</button>` : ''}</div>`;
+
+/* ---- estado de la sincronización ---- */
+function syncLabel(short) {
+  const s = Sync.status();
+  if (!Sync.connected()) return short ? '' : 'No conectado';
+  switch (s.state) {
+    case 'syncing': return short ? '☁️ sincronizando…' : 'Sincronizando…';
+    case 'ok': return short ? '☁️ al día' : `Sincronizado ${ago(new Date(s.lastOk || Date.now()).toISOString())}`;
+    case 'offline': return short ? '☁️ sin conexión' : 'Sin conexión: se enviará al volver';
+    case 'revoked': return short ? '⚠️ desvinculado' : 'Este teléfono ya no está vinculado (se usó un código de recuperación en otro). Desconéctalo y vuelve a vincularlo con un código.';
+    case 'error': return short ? '⚠️ sin sincronizar' : 'No pude sincronizar: ' + (s.error || '');
+    default: return short ? '☁️' : 'Conectado';
+  }
+}
+function paintSync() { document.querySelectorAll('[data-syncstat]').forEach(el => { el.textContent = syncLabel(el.dataset.syncstat === 'short'); }); }
+
 /* ============ ajustes ============ */
 function settingsView() {
   const me = S.me(), ot = S.other();
@@ -505,7 +566,14 @@ function settingsView() {
     </div>
 
     <div class="section-title">Sincronización</div>
-    <div class="card"><div class="setting"><div>☁️ Google Drive<small>Todavía no conectado. Tus datos se guardan en este teléfono y funcionan sin conexión.</small></div></div></div>
+    <div class="card">${Sync.connected() ? `
+      <div class="setting"><div>☁️ Conectado<small data-syncstat="long"></small></div><button class="btn sm" data-act="sync-now">Sincronizar</button></div>
+      ${ot ? '' : `<div class="setting"><div>Invitar a tu persona<small>Un código de un solo uso, válido 7 días.</small></div><button class="btn sm" data-act="sync-invite">Código</button></div>`}
+      <div class="setting"><div>Recuperar o vincular otro teléfono<small>Para cambiar de teléfono o ayudar a tu persona a entrar de nuevo.</small></div><button class="btn sm" data-act="sync-transfer">Código</button></div>
+      <div class="setting"><div>Desconectar este teléfono<small>Tus datos se quedan aquí; dejan de sincronizarse.</small></div><button class="btn sm danger" data-act="sync-disconnect">Desconectar</button></div>`
+      : `<div class="setting"><div>☁️ Sin conectar<small>Tus datos solo están en este teléfono. Conéctalo para compartir con tu persona y tener respaldo.</small></div></div>
+      <div class="setting"><button class="btn sm dark" data-act="sync-create">Crear cuaderno compartido</button><button class="btn sm" data-act="sync-join">Tengo un código</button></div>`}
+    </div>
 
     <div class="section-title">Listas</div>
     <div class="card">${S.state.lists.map(l => `<div class="setting"><div>${esc(l.icon)} ${esc(l.name)}<small>${esc(T(l).label)} · ${S.itemsOf(l.id).length} elementos</small></div>
@@ -557,6 +625,32 @@ const acts = {
   status: el => S.saveItem({ id: el.dataset.id, status: el.dataset.v }),
   rate: el => S.rate(el.dataset.id, +el.dataset.n),
   'rank-go': el => { const it = S.state.items[el.dataset.id], t = T(listById(it.list)); S.saveItem({ id: it.id, status: t.statuses[1] || it.status }); toast('¡A planearlo! 🎉'); },
+  wiz: el => { ui.wiz = el.dataset.to; ui.draft = null; render(); },
+  'sync-now': () => Sync.syncNow().then(ok => toast(ok ? 'Sincronizado ✓' : 'No pude sincronizar')),
+  'sync-create': async () => {
+    try { toast('Creando cuaderno…'); await Sync.create(S.me()); await Sync.syncNow(); const inv = await Sync.invite();
+      ui.codeInfo = { title: 'Invita a tu persona', code: inv.code, kind: 'invite', note: 'Un solo uso · vale 7 días. Con este código entra desde su teléfono.' }; openSheet(codeSheetHTML); render(); }
+    catch (e) { toast(errMsg(e)); }
+  },
+  'sync-invite': async () => {
+    try { const inv = await Sync.invite(); ui.codeInfo = { title: 'Invita a tu persona', code: inv.code, kind: 'invite', note: 'Un solo uso · vale 7 días. Con este código entra desde su teléfono.' }; openSheet(codeSheetHTML); }
+    catch (e) { toast(errMsg(e)); }
+  },
+  'sync-join': () => openSheet(joinSheetHTML),
+  'sync-transfer': () => openSheet(transferSheetHTML),
+  'sync-transfer-go': async el => {
+    try { const t = await Sync.transfer(el.dataset.for); const mine = el.dataset.for === S.me();
+      ui.codeInfo = { title: mine ? 'Código para tu teléfono nuevo' : `Código para ${otherName()}`, code: t.code, kind: 'transfer', note: 'Un solo uso · vale 15 minutos. Se escribe en "Recuperar mi cuenta" del teléfono nuevo.' }; openSheet(codeSheetHTML); }
+    catch (e) { toast(errMsg(e)); }
+  },
+  'sync-disconnect': () => { if (confirm('Este teléfono dejará de sincronizar. Tus datos se quedan aquí. ¿Desconectar?')) { Sync.disconnect(); render(); toast('Desconectado'); } },
+  'copy-code': async () => { try { await navigator.clipboard.writeText(ui.codeInfo.code); toast('Código copiado'); } catch { toast('Mantén presionado el código para copiarlo'); } },
+  'share-code': async () => {
+    const url = location.origin + location.pathname, c = ui.codeInfo;
+    const text = c.kind === 'invite' ? `Entra a nuestra lista en Our List: ${url}\nTu código: ${c.code}` : `Código de recuperación de Our List: ${c.code}`;
+    if (navigator.share) { try { await navigator.share({ text }); return; } catch { return; } }
+    try { await navigator.clipboard.writeText(text); toast('Mensaje copiado'); } catch { prompt('Copia este mensaje:', text); }
+  },
   'update-app': async () => {
     toast('Actualizando…');
     try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch {}
@@ -683,7 +777,44 @@ document.addEventListener('change', async e => {
 });
 
 /* ============ formularios ============ */
+async function wizRun(f, fn) {
+  const err = $('#wizerr'); if (err) err.textContent = '';
+  const d = Object.fromEntries(new FormData(f)); ui.draft = d;
+  try { await fn(d); ui.draft = null; }
+  catch (e) { ui.busy = false; render(); const e2 = $('#wizerr'); if (e2) e2.textContent = errMsg(e); else toast(errMsg(e)); }
+}
 const forms = {
+  'wiz-local': f => forms.setup(f),
+  'wiz-create': f => wizRun(f, async d => {
+    const id = S.uid(); ui.busy = true; render();
+    await Sync.create(id);
+    S.register({ name: d.name.trim(), color: d.color }, id);
+    ui.busy = false; ui.tab = 'home'; ui.wiz = 'welcome';
+    await Sync.syncNow();
+    const inv = await Sync.invite();
+    ui.codeInfo = { title: 'Invita a tu persona', code: inv.code, kind: 'invite', note: 'Un solo uso · vale 7 días. Con este código entra desde su teléfono.' };
+    render(); openSheet(codeSheetHTML);
+  }),
+  'wiz-join': f => wizRun(f, async d => {
+    const id = S.uid(); ui.busy = true; render();
+    const res = await Sync.redeem(d.code, id);
+    if (res.kind === 'invite') S.register({ name: d.name.trim(), color: d.color }, res.memberId); else S.adoptIdentity(res.memberId);
+    await Sync.syncNow();
+    ui.busy = false; ui.tab = 'home'; ui.wiz = 'welcome'; render();
+  }),
+  'wiz-recover': f => wizRun(f, async d => {
+    ui.busy = true; render();
+    const res = await Sync.redeem(d.code, S.uid());
+    if (res.kind !== 'transfer') { Sync.disconnect(); throw new Error('Ese es un código de invitación: usa "Me invitaron".'); }
+    S.adoptIdentity(res.memberId);
+    await Sync.syncNow();
+    ui.busy = false; ui.tab = 'home'; ui.wiz = 'welcome'; render();
+  }),
+  'sync-join': f => wizRun(f, async d => {
+    const res = await Sync.redeem(d.code, S.me());
+    if (res.kind !== 'invite') { Sync.disconnect(); throw new Error('Ese es un código de recuperación, no de invitación.'); }
+    closeSheet(); toast('Conectado ✓'); await Sync.syncNow(); render();
+  }),
   setup: f => {
     const d = Object.fromEntries(new FormData(f));
     try { S.register({ name: d.name.trim(), color: d.color }); ui.tab = 'home'; }
@@ -788,5 +919,9 @@ document.addEventListener('visibilitychange', () => {
 setInterval(checkUpdate, 10 * 60 * 1000);
 checkUpdate();
 
+Sync.onStatus(paintSync);
+setInterval(paintSync, 30000);
 applyTestEnv();
 render();
+paintSync();
+Sync.start();
