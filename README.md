@@ -50,3 +50,8 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - **Enlaces de Maps:** `js/linkparse.js` lee (sin red) enlaces largos de Google Maps, Apple Maps (`?ll=`, `?q=`, `?address=`, `/place?coordinate=&name=`), Waze, OpenStreetMap, `geo:` y coordenadas; también acepta el texto que comparten las apps ("Nombre\nDirección\nenlace"). Los enlaces CORTOS (`maps.app.goo.gl`, `goo.gl/maps`, `maps.apple.com/p/…`) no traen el lugar y el navegador no puede abrirlos (CORS), así que los resuelve `worker/resolver.js`, un Cloudflare Worker gratuito (solo acepta peticiones de Our List y solo abre enlaces de Google, Apple y Waze). Su URL va en `js/config.js` → `RESOLVER_URL`.
 - Con clave de Google, el lugar leído del enlace se empareja con el lugar real de Google (por nombre y cercanía a las coordenadas) para traer sus fotos.
 - Despliegue del worker: `cd worker && npx wrangler login && npx wrangler deploy`.
+
+## Servicio de enlaces cortos (desplegado)
+- URL: https://ourlist-links.dialhue-228.workers.dev (Cloudflare Worker `ourlist-links`, cuenta del usuario; subdominio de cuenta `dialhue-228`, solo cambiable desde el panel de Cloudflare).
+- Probado contra un enlace real `maps.app.goo.gl`: desde servidores de Cloudflare Google intercala `google.com/sorry/index?continue=…`; el worker y `linkparse.js` lo desenvuelven. Los enlaces de Google traen **nombre y dirección pero no coordenadas**; el pin exacto y las fotos requieren la clave de Places. Sin ella, un resultado de OSM solo se acepta si coincide el nombre (nunca se pone un pin en la calle).
+- Redesplegar: `cd worker && npx wrangler deploy` (la sesión se abre con `npx wrangler login`).

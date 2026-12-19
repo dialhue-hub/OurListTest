@@ -19,7 +19,7 @@ const meta = (html, prop) => {
 export function fromHtml(html) {
   const out = {};
   const title = meta(html, 'og:title') || ent((html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '');
-  out.name = title.replace(/\s*[-–—·|]\s*(Google\s*Maps|Apple\s*Maps|Maps)\s*$/i, '').trim();
+  out.name = /^https?:\/\//i.test(title) ? '' : title.replace(/\s*[-–—·|]\s*(Google\s*Maps|Apple\s*Maps|Maps)\s*$/i, '').trim();
   out.description = meta(html, 'og:description') || meta(html, 'description');
   const num = s => (s == null ? NaN : +s);
   const tries = [
@@ -74,6 +74,8 @@ export default {
 
     // 1) lo que diga la URL final; 2) lo que diga la página
     const fromUrl = parseUrl(url) || {};
+    // si Google nos dejó en una página intermedia, el lugar viaja en ?continue=
+    try { const c = new URL(url); if (c.searchParams.get('continue') && /sorry|consent/.test(c.hostname + c.pathname)) url = c.searchParams.get('continue'); } catch {}
     const page = html ? fromHtml(html) : {};
     const res = {
       final: url,

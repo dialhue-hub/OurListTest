@@ -26,9 +26,13 @@ async function viaResolver(url) {
   return j;
 }
 
+// "Nombre, Dirección" sin repetir el nombre cuando la dirección ya empieza con él
+const flat = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+export const textQuery = p => (p.address && flat(p.address).startsWith(flat(p.name)) ? p.address : [p.name, p.address].filter(Boolean).join(', '));
+
 // Empareja un lugar leído de un enlace con el lugar real de Google (para tener sus fotos)
 async function googleMatch(place) {
-  const q = [place.name, place.address].filter(Boolean).join(', ');
+  const q = textQuery(place);
   if (!q) return null;
   const body = { textQuery: q, languageCode: 'es', pageSize: 5 };
   if (hasCoords(place)) body.locationBias = { circle: { center: { latitude: place.lat, longitude: place.lng }, radius: 250 } };
@@ -73,8 +77,16 @@ export async function resolveLink(text) {
     address: r.address || '', lat: r.lat ?? null, lng: r.lng ?? null, source: 'link'
   };
   if (hasGoogle()) { try { const g = await googleMatch(place); if (g) place = g; } catch {} }
-  else if (!hasCoords(place) && (r.name || r.address)) {
-    try { const o = (await osmSearch([r.name, r.address].filter(Boolean).join(', ')))[0]; if (o) place = { ...o, name: r.name || o.name }; } catch {}
+  else if (!hasCoords(place) && r.name) {
+    // Sin Google solo acepto un resultado de OSM si es EL MISMO lugar (mismo nombre); si solo encuentra la calle, no invento un pin.
+    const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const city = (r.address || '').split(',').slice(-3).join(',');
+    for (const q of [[r.name, r.address].filter(Boolean).join(', '), `${r.name}, ${city}`]) {
+      try {
+        const hit = (await osmSearch(q)).find(o => { const a = norm(o.name), b = norm(r.name); return a && b && (a.includes(b) || b.includes(a)); });
+        if (hit) { place = { ...hit, name: r.name, address: r.address || hit.address }; break; }
+      } catch {}
+    }
   }
   if (!hasCoords(place) && !place.name) return { error: 'Ese enlace no trae un lugar que pueda leer.' };
   return { place };
@@ -168,11 +180,11 @@ const enc = encodeURIComponent;
 export function directionsUrl(p) {
   if (p.id) return `https://www.google.com/maps/dir/?api=1&destination=${enc(p.name)}&destination_place_id=${p.id}`;
   if (hasCoords(p)) return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
-  return `https://www.google.com/maps/dir/?api=1&destination=${enc(p.name)}`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${enc(textQuery(p))}`;
 }
 export function viewUrl(p) {
   if (p.id) return `https://www.google.com/maps/search/?api=1&query=${enc(p.name)}&query_place_id=${p.id}`;
   if (hasCoords(p)) return `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
-  return `https://www.google.com/maps/search/?api=1&query=${enc(p.name)}`;
+  return `https://www.google.com/maps/search/?api=1&query=${enc(textQuery(p))}`;
 }
 export const searchOnMapsUrl = q => `https://www.google.com/maps/search/?api=1&query=${enc(q)}`;

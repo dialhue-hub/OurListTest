@@ -1,6 +1,6 @@
 // Service worker: la app funciona sin conexión.
 const PREFIX = 'ourlist:' + self.registration.scope + ':';
-const VERSION = PREFIX + 'v3';
+const VERSION = PREFIX + 'v4';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
   'js/app.js', 'js/config.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js', 'js/linkparse.js',

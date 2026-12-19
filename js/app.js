@@ -315,7 +315,7 @@ function itemFormHTML(listId, id) {
     </form>`;
 }
 const previewHTML = () => draft.cover ? `<div class="preview"><img src="${esc(draft.cover)}" alt=""><div class="hint">Portada asignada ✓<br>Si no eliges una, la busco al guardar.</div></div>` : '';
-const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || (Geo.hasCoords(draft.place) ? '' : 'Sin ubicación en el mapa')).slice(0, 90))}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
+const placeChipHTML = () => draft.place ? `<div class="preview"><span style="font-size:22px">📍</span><div><b>${esc(draft.place.name)}</b><div class="hint">${esc((draft.place.address || '').slice(0, 90))}${Geo.hasCoords(draft.place) ? '' : '<br>Sin pin en el mapa de la app (“Cómo llegar” sí funciona)'}</div></div><button type="button" class="btn sm" data-act="place-clear" style="margin-left:auto">Quitar</button></div>` : '';
 
 /* ---- sorpréndeme ---- */
 function surpriseHTML() {

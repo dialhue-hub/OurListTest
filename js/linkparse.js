@@ -55,6 +55,11 @@ export function parseUrl(raw) {
   const full = dec(raw);
   const path = u.pathname;
 
+  /* ---------- Páginas intermedias de Google (anti-robots / consentimiento): el destino viaja en ?continue= ---------- */
+  if (/(^|\.)google\.[a-z.]+$/.test(h) && (/^\/sorry\b/.test(path) || h.startsWith('consent.')) && p.get('continue')) {
+    return parseUrl(p.get('continue'));
+  }
+
   /* ---------- Google Maps ---------- */
   const googleShort = /^(maps\.app\.goo\.gl|goo\.gl|g\.co)$/.test(h);
   const googleHost = /(^|\.)google\.[a-z.]+$/.test(h);

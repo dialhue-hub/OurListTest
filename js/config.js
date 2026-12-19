@@ -4,4 +4,4 @@
 // - RESOLVER_URL: dirección del servicio gratuito (worker/) que abre enlaces CORTOS de Google Maps / Apple Maps.
 //   Vacía = solo se leen enlaces largos, coordenadas y búsquedas por nombre.
 export const GOOGLE_API_KEY = '';
-export const RESOLVER_URL = '';
+export const RESOLVER_URL = 'https://ourlist-links.dialhue-228.workers.dev';
