@@ -2,10 +2,10 @@
 // Archivos de la app: RED PRIMERO (siempre la versión más nueva si hay internet) y caché como respaldo sin conexión.
 // Recursos externos (fuentes, portadas, mosaicos del mapa): caché primero y se refrescan en segundo plano.
 const PREFIX = 'ourlist:' + self.registration.scope + ':';
-const VERSION = PREFIX + 'v5';
+const VERSION = PREFIX + 'v6';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/app.js', 'js/config.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js', 'js/linkparse.js',
+  'js/app.js', 'js/config.js', 'js/store.js', 'js/templates.js', 'js/music.js', 'js/places.js', 'js/linkparse.js', 'js/rank.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',

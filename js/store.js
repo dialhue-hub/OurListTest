@@ -92,6 +92,16 @@ export function react(id, emoji) {
   commit();
 }
 
+// Calificación privada de 1 a 5 ("qué tantas ganas"); volver a tocar el mismo número la quita.
+export function rate(id, n) {
+  const it = state.items[id];
+  if (!it || !me()) return;
+  const cur = it.ratings?.[me()];
+  it.ratings = { ...it.ratings, [me()]: cur === n ? null : n };
+  it.updated = now();
+  commit();
+}
+
 /* ---------------- Post-it: cada persona escribe el suyo; solo se ve el de la otra ---------------- */
 export function setNote(text, color) { state.notes[me()] = { text, color, updated: now() }; commit(); }
 

@@ -3,6 +3,7 @@ import { TEMPLATES, COLORS, NOTE_COLORS, LIST_ICONS } from './templates.js';
 import * as Music from './music.js';
 import * as Geo from './places.js';
 import { APP_VERSION } from './config.js';
+import * as Rank from './rank.js';
 
 /* ============ utilidades ============ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -13,6 +14,7 @@ const T = l => TEMPLATES[l?.template] || TEMPLATES.generic;
 const prof = id => S.state.profiles?.[id] || { name: '?', color: '#999' };
 const parseTags = s => [...new Set(String(s || '').split(',').map(x => x.trim()).filter(Boolean))];
 const av = id => `<span class="av" style="--c:${prof(id).color}" title="${esc(prof(id).name)}">${esc([...prof(id).name][0] || '?')}</span>`;
+const rankIds = () => [S.me(), S.other()].filter(Boolean);
 const otherName = () => (S.other() ? prof(S.other()).name : 'la otra persona');
 
 function fmtDate(d) {
@@ -142,11 +144,12 @@ function itemCard(it, n = 0, showList = false) {
         ${foot}</div></button>`;
   }
   const si = Math.max(0, t.statuses.indexOf(it.status));
+  const aff = t.rank ? Rank.affinity(it, rankIds()) : null;
   const pid = it.place?.id ? `data-thumb="${esc(it.place.id)}"` : '';
   return `<button class="card c-place" data-act="open" data-id="${it.id}" style="--i:${i}">
     <div class="thumb" ${pid}><span>${t.place ? '📍' : esc(list.icon)}</span></div>
     <div class="body">
-      <div class="line1"><span class="st s${si}">${esc(it.status)}</span>${it.date ? `<span class="dt">📅 ${fmtDate(it.date)}</span>` : ''}</div>
+      <div class="line1"><span class="st s${si}">${esc(it.status)}</span>${aff?.complete ? `<span class="aff" title="Afinidad de los dos">★ ${aff.pct}%</span>` : ''}${it.date ? `<span class="dt">📅 ${fmtDate(it.date)}</span>` : ''}</div>
       <div class="t">${esc(it.title)}</div>
       ${it.place ? `<div class="s">${esc(it.place.name)}${it.place.address ? ' · ' + esc(it.place.address.split(',').slice(1, 3).join(',').trim()) : ''}</div>` : it.notes ? `<div class="s">${esc(it.notes)}</div>` : ''}
       ${(it.tags || []).length ? `<div class="tg">${it.tags.map(x => `<span>#${esc(x)}</span>`).join('')}</div>` : ''}
@@ -156,7 +159,8 @@ function itemCard(it, n = 0, showList = false) {
 function listView(list) {
   const t = T(list), all = S.itemsOf(list.id);
   const st = ui.status[list.id] || '', tg = ui.tag[list.id] || '';
-  const mode = t.map ? (ui.mode[list.id] || 'list') : 'list';
+  let mode = ui.mode[list.id] || 'list';
+  if ((mode === 'map' && !t.map) || (mode === 'rank' && !t.rank)) mode = 'list';
   const items = all.filter(i => (!st || i.status === st) && (!tg || (i.tags || []).includes(tg)))
     .sort((a, b) => b.created.localeCompare(a.created));
   const tags = [...new Set(all.flatMap(i => i.tags || []))].sort();
@@ -168,12 +172,15 @@ function listView(list) {
     const missing = items.filter(i => i.place && !Geo.hasCoords(i.place));
     const noPlace = items.filter(i => !i.place).length;
     content = `<div id="map"></div>
+      <p class="hint center" style="margin:10px 0 0">${pinned.length} ${pinned.length === 1 ? 'pin' : 'pines'} en el mapa${missing.length ? ` · ${missing.length} sin pin` : ''}</p>
       <div class="legend">${t.statuses.slice(0, 3).map((s, k) => `<span>${pinSvg(k, false, 17)} ${esc(s)}</span>`).join('')}<span>${pinSvg(1, true, 17)} aproximado</span></div>
       ${missing.length ? `<div class="card unpinned"><b>${missing.length === 1 ? '1 lugar sin pin' : missing.length + ' lugares sin pin'}</b>
         <div class="hint">Busco su ubicación automáticamente. Si no la encuentro, colócalo tú en el mapa.</div>
         ${missing.map(i => `<div class="row"><span class="grow">${esc(i.title)}</span><button class="btn sm" data-act="edit-pin" data-id="${i.id}">📍 Colocar pin</button></div>`).join('')}</div>` : ''}
       ${noPlace ? `<p class="hint center">${noPlace} sin lugar asignado (no aparecen en el mapa)</p>` : ''}`;
     after = () => { initMap(items); autoPin(items); };
+  } else if (mode === 'rank') {
+    content = rankView(list, t, all.filter(i => !tg || (i.tags || []).includes(tg)));
   } else if (items.length) {
     let n = 0;
     content = t.statuses.map(s => {
@@ -188,16 +195,53 @@ function listView(list) {
 
   return `<div class="head"><div><h1>${esc(list.name)}</h1><div class="sub">${all.length} ${all.length === 1 ? 'elemento' : 'elementos'}</div></div>
       ${t.surprise ? `<button class="icon-btn" data-act="surprise" data-list="${list.id}" aria-label="Sorpréndeme">🎲</button>` : ''}</div>
-    ${t.map ? `<div class="toolbar"><div class="seg" role="group">
+    ${(t.map || t.rank) ? `<div class="toolbar"><div class="seg" role="group">
       <button data-act="mode" data-list="${list.id}" data-m="list" aria-pressed="${mode === 'list'}">Lista</button>
-      <button data-act="mode" data-list="${list.id}" data-m="map" aria-pressed="${mode === 'map'}">Mapa</button></div></div>` : ''}
-    <div class="chips">
+      ${t.map ? `<button data-act="mode" data-list="${list.id}" data-m="map" aria-pressed="${mode === 'map'}">Mapa</button>` : ''}
+      ${t.rank ? `<button data-act="mode" data-list="${list.id}" data-m="rank" aria-pressed="${mode === 'rank'}">Ranking</button>` : ''}</div></div>` : ''}
+    ${mode === 'rank' ? '' : `<div class="chips">
       <button class="chip" data-act="fstatus" data-list="${list.id}" data-v="" aria-pressed="${!st}">Todo</button>
       ${t.statuses.map(s => `<button class="chip" data-act="fstatus" data-list="${list.id}" data-v="${esc(s)}" aria-pressed="${st === s}">${esc(s)}</button>`).join('')}
-    </div>
+    </div>`}
     ${tags.length ? `<div class="chips">${tags.map(x => `<button class="chip" data-act="ftag" data-list="${list.id}" data-v="${esc(x)}" aria-pressed="${tg === x}">#${esc(x)}</button>`).join('')}</div>` : ''}
     ${yt ? `<a class="btn dark sm" style="margin-bottom:14px;text-decoration:none" href="${esc(yt)}" target="_blank" rel="noopener">▶ Reproducir pendientes en YouTube</a>` : ''}
     ${content}`;
+}
+
+/* ---- Ranking en pareja ---- */
+const rateRow = (it, mine, t) => `<div class="rate" role="group" aria-label="${esc(t.rankQ)}" style="--pc:${prof(S.me()).color}">${Rank.SCALE.map(x =>
+  `<button data-act="rate" data-id="${it.id}" data-n="${x.n}" aria-pressed="${mine === x.n}" title="${esc(x.label)}">${x.n}</button>`).join('')}</div>`;
+const ratingsLine = (it, a) => a.votes === 2 ? rankIds().map(id => `<span class="rv">${av(id)} ${it.ratings[id]}</span>`).join('') : '';
+
+function rankView(list, t, pool) {
+  const done = t.statuses[t.statuses.length - 1], ids = rankIds(), me = S.me(), ot = S.other();
+  const live = pool.filter(i => i.status !== done);
+  const intro = `<p class="hint rk-intro">${ot ? `Cada quien califica en privado de 1 a 5. La calificación de ${esc(prof(ot).name)} se revela cuando tú votas, y el ranking premia que <b>los dos</b> tengan ganas.` : 'Califica de 1 a 5. Cuando la otra persona se una, el ranking tomará en cuenta a los dos.'}</p>`;
+  if (!live.length) return intro + `<div class="empty"><div class="big">🏆</div>No hay nada pendiente por rankear.<br>Agrega ideas con +.</div>`;
+  const { ranked, pending } = Rank.split(live, ids);
+  let k = 0;
+  const top = ranked[0];
+  const topHtml = top ? `<div class="card rk-top">
+      <div class="rk-tag">Siguiente plan sugerido</div>
+      <h2>${esc(top.it.title)}</h2>
+      ${top.it.place ? `<div class="s">📍 ${esc(top.it.place.name)}</div>` : ''}
+      <div class="rk-bar"><i style="width:${Math.max(4, top.a.pct)}%"></i></div>
+      <div class="rk-meta"><b>${top.a.pct}%</b> de afinidad · ${esc(Rank.agreementLabel(top.a) || (ids.length === 1 ? 'Tu favorito' : ''))} ${ratingsLine(top.it, top.a)}</div>
+      <div class="row"><button class="btn primary grow" data-act="rank-go" data-id="${top.it.id}">¡Vamos!</button><button class="btn grow" data-act="open" data-id="${top.it.id}">Ver</button></div></div>` : '';
+  const rest = ranked.slice(1).map((x, i) => `<button class="card rk-row" data-act="open" data-id="${x.it.id}" style="--i:${Math.min(i, 8)}">
+      <span class="rk-pos">${i + 2}</span>
+      <span class="rk-main"><span class="t">${esc(x.it.title)}</span>
+        <span class="rk-bar sm"><i style="width:${Math.max(4, x.a.pct)}%"></i></span>
+        <span class="rk-meta"><b>${x.a.pct}%</b> ${esc(Rank.agreementLabel(x.a))} ${ratingsLine(x.it, x.a)}</span></span></button>`).join('');
+  const pend = pending.map(x => {
+    const mine = x.it.ratings?.[me], theirs = ot ? x.it.ratings?.[ot] : null;
+    return `<div class="card rk-pend"><button class="rk-title" data-act="open" data-id="${x.it.id}"><span class="t">${esc(x.it.title)}</span>
+        ${x.it.place ? `<span class="s">${esc(x.it.place.name)}</span>` : ''}</button>
+      ${mine == null ? `<div class="hint">${ot && theirs != null ? `${esc(prof(ot).name)} ya votó 👀 · ` : ''}${esc(t.rankQ)}</div>${rateRow(x.it, mine, t)}`
+        : `<div class="hint">Tu voto: <b>${mine}</b> · esperando a ${esc(otherName())}</div>${rateRow(x.it, mine, t)}`}</div>`;
+  }).join('');
+  return `${intro}${topHtml}${rest ? `<div class="group"><div class="group-title">Ranking <span>${ranked.length}</span></div><div class="list">${rest}</div></div>` : ''}
+    ${pend ? `<div class="group"><div class="group-title">Faltan votos <span>${pending.length}</span></div><div class="list">${pend}</div></div>` : ''}`;
 }
 
 /* ---- Pines: uno distinto por estado (Propuesto ? · Vamos → · Hecho ✓); punteado = ubicación aproximada ---- */
@@ -338,6 +382,7 @@ function detailHTML(id) {
         : `<div class="by">${av(it.by)} Agregado por ${esc(prof(it.by).name)} · ${ago(it.created)}</div>`}
       ${(it.tags || []).length ? `<div class="meta" style="margin:0">${it.tags.map(x => `<span class="pill tag">#${esc(x)}</span>`).join('')}</div>` : ''}
       ${t.date ? `<div class="field"><label>${esc(t.dateLabel)}</label><input type="date" value="${esc(it.date || '')}" data-change="date" data-id="${id}"></div>` : ''}
+      ${t.rank ? ratingBlock(it, t) : ''}
       <div class="field"><label>Tu reacción</label>
         <div class="reactions" style="--pc:${prof(me).color}">${t.emojis.map(e => `<button data-act="react" data-id="${id}" data-e="${e}" aria-pressed="${it.reactions?.[me] === e}">${e}</button>`).join('')}</div>
         ${reacted ? `<div class="reacted">${reacted}</div>` : ''}</div>
@@ -346,6 +391,17 @@ function detailHTML(id) {
       <div class="row" style="margin-top:6px"><button class="btn grow" data-act="edit" data-id="${id}">Editar</button>
         <button class="btn danger" data-act="delete" data-id="${id}">Eliminar</button></div>
     </div>`;
+}
+
+function ratingBlock(it, t) {
+  const me = S.me(), ot = S.other(), mine = it.ratings?.[me], theirs = ot ? it.ratings?.[ot] : null;
+  const a = Rank.affinity(it, rankIds());
+  const label = mine != null ? Rank.SCALE[mine - 1].label : '1 = paso · 5 = ¡muero de ganas!';
+  let reveal = '';
+  if (ot && mine != null && theirs != null) reveal = `<div class="reveal">${av(me)} Tú <b>${mine}</b> · ${av(ot)} ${esc(prof(ot).name)} <b>${theirs}</b><span class="rsub">${a.pct}% de afinidad · ${esc(Rank.agreementLabel(a))}</span></div>`;
+  else if (ot && theirs != null) reveal = `<div class="reveal soft">${esc(prof(ot).name)} ya votó 👀 Vota tú y se revela.</div>`;
+  else if (ot && mine != null) reveal = `<div class="reveal soft">Esperando el voto de ${esc(prof(ot).name)}…</div>`;
+  return `<div class="field"><label>${esc(t.rankQ)} <small>(solo tú lo ves hasta que los dos voten)</small></label>${rateRow(it, mine, t)}<div class="hint">${esc(label)}</div>${reveal}</div>`;
 }
 
 /* ---- formulario de elementos ---- */
@@ -399,7 +455,7 @@ function surpriseHTML() {
   const tags = [...new Set(pool.flatMap(i => i.tags || []))].sort();
   const cand = pool.filter(i => !ui.sTag || (i.tags || []).includes(ui.sTag));
   if (!cand.length) return `<h2>Sorpréndeme</h2><div class="empty"><div class="big">🎲</div>No hay nada pendiente${ui.sTag ? ' con esa etiqueta' : ''}.<br>Agrega más ideas primero.</div>`;
-  const pick = cand.find(i => i.id === ui.pick) || cand[Math.floor(Math.random() * cand.length)];
+  const pick = cand.find(i => i.id === ui.pick) || Rank.weightedPick(cand, rankIds());
   ui.pick = pick.id;
   const t = T(listById(pick.list));
   return `<h2>¿Qué tal esto?</h2><div class="stack">
@@ -461,6 +517,10 @@ function settingsView() {
       <div class="setting"><div>Importar<small>Une un respaldo con lo que ya tienes</small></div>
       <label class="btn sm" style="cursor:pointer">Elegir<input type="file" accept="application/json,.json" data-change="import" hidden></label></div></div>
 
+    <div class="section-title">Aplicación</div>
+    <div class="card"><div class="setting"><div>Versión ${APP_VERSION}${S.IS_TEST ? ' · pruebas' : ''}<small>Si algo no se ve como debería, actualiza para bajar lo más nuevo. No borra tus datos.</small></div>
+      <button class="btn sm" data-act="update-app">Actualizar</button></div></div>
+
     <div class="section-title">Zona delicada</div>
     <div class="card"><div class="setting"><div>Borrar los datos de este teléfono<small>Empieza de cero aquí. Lo que ya esté en Drive no se borra.</small></div>
       <button class="btn sm danger" data-act="reset">Borrar</button></div></div>
@@ -495,6 +555,14 @@ const acts = {
   edit: el => { const it = S.state.items[el.dataset.id]; openSheet(() => itemFormHTML(it.list, it.id)); },
   delete: el => { if (confirm('¿Eliminar este elemento?')) { S.removeItem(el.dataset.id); closeSheet(); toast('Eliminado'); } },
   status: el => S.saveItem({ id: el.dataset.id, status: el.dataset.v }),
+  rate: el => S.rate(el.dataset.id, +el.dataset.n),
+  'rank-go': el => { const it = S.state.items[el.dataset.id], t = T(listById(it.list)); S.saveItem({ id: it.id, status: t.statuses[1] || it.status }); toast('¡A planearlo! 🎉'); },
+  'update-app': async () => {
+    toast('Actualizando…');
+    try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch {}
+    try { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith('ourlist:')).map(k => caches.delete(k))); } catch {}
+    location.reload();
+  },
   react: el => S.react(el.dataset.id, el.dataset.e),
   invite: async () => {
     const url = location.origin + location.pathname;
@@ -702,5 +770,23 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     if (sheet) toast('Hay una versión nueva: se aplicará al cerrar esta ventana'); else location.reload();
   });
 }
+async function checkUpdate() {
+  try {
+    const m = (await (await fetch('js/config.js', { cache: 'no-store' })).text()).match(/APP_VERSION\s*=\s*'([^']+)'/);
+    if (!m || m[1] === APP_VERSION) return;
+    if (sheet) return toast('Hay una versión nueva: cierra esta ventana para actualizar');
+    if (sessionStorage.getItem('ol.reloaded') === m[1]) return; // evita bucles
+    sessionStorage.setItem('ol.reloaded', m[1]);
+    location.reload();
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+  checkUpdate();
+});
+setInterval(checkUpdate, 10 * 60 * 1000);
+checkUpdate();
+
 applyTestEnv();
 render();

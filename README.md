@@ -62,3 +62,9 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - **Pines:** uno distinto por estado (Propuesto `?` ámbar · Vamos `→` azul · Hecho `✓` verde), punteado si la ubicación es aproximada, con leyenda.
 - **Siempre un pin:** `geocodeLadder` (places.js) busca nombre+dirección → dirección → colonia/ciudad en OSM; si solo acierta la zona, el pin es aproximado. Un nombre sin dirección NO se geocodifica (puede coincidir con otro país). Si no se logra, el lugar aparece en "sin pin" con botón **Colocar pin**, y la herramienta de pin a mano (tocar o arrastrar) está en el formulario y en el detalle.
 - Pegar un enlace busca solo (no hace falta pulsar Buscar) y, al guardar, lo escrito en el campo de lugar se resuelve aunque no se haya pulsado nada.
+
+## v0.5 — Ranking en pareja
+- `js/rank.js`: cada persona califica de 1 a 5 "qué tantas ganas" (en privado). **Afinidad = promedio − 0.25 × |diferencia|** (4+4 = 4.0 supera a 5+3 = 3.5). La calificación de la otra persona se revela solo cuando uno ya votó. Con una sola persona registrada, su voto basta.
+- Vista **Ranking** en Planes (y en listas libres): "Siguiente plan sugerido", ranking por afinidad (desempate: el más antiguo), sección "Faltan votos" con calificación rápida. Los "Hecho" no entran. **Sorpréndeme** elige al azar ponderado por afinidad.
+- `item.ratings = { [idPersona]: 1..5 }` (se sincroniza como parte del elemento).
+- **Autoactualización:** al volver a la app se compara `APP_VERSION` del servidor con la que corre y se recarga una vez; botón "Actualizar" en Ajustes (borra solo el caché de la app, no los datos). SUBIR `APP_VERSION` en cada release.

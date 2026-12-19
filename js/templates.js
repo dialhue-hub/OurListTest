@@ -5,7 +5,8 @@ export const TEMPLATES = {
   places: {
     label: 'Planes y lugares',
     statuses: ['Propuesto', 'Vamos', 'Hecho'],
-    place: true, date: true, tags: true, notes: true, surprise: true, map: true,
+    place: true, date: true, tags: true, notes: true, surprise: true, map: true, rank: true,
+    rankQ: '¿Qué tantas ganas tienes de ir?',
     dateLabel: 'Fecha tentativa',
     notesLabel: 'Notas',
     addLabel: 'Nuevo plan',
@@ -22,7 +23,8 @@ export const TEMPLATES = {
   generic: {
     label: 'Lista libre',
     statuses: ['Pendiente', 'En curso', 'Hecho'],
-    link: true, date: true, tags: true, notes: true, surprise: true,
+    link: true, date: true, tags: true, notes: true, surprise: true, rank: true,
+    rankQ: '¿Qué tantas ganas tienes?',
     dateLabel: 'Fecha',
     notesLabel: 'Notas',
     addLabel: 'Nuevo elemento',
