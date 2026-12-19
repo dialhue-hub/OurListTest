@@ -1,4 +1,7 @@
-// Configuración pública. La clave de Google Maps es pública por diseño: se protege
-// restringiéndola por dominio (HTTP referrer) y a la API de Places en Google Cloud.
-// Déjala vacía para usar la búsqueda básica de OpenStreetMap (sin fotos).
+// Configuración pública.
+// - GOOGLE_API_KEY: clave de Google Maps (Places API New). Es pública por diseño: se protege restringiéndola
+//   por dominio (HTTP referrer) y a la API de Places en Google Cloud. Vacía = búsqueda básica (OpenStreetMap), sin fotos.
+// - RESOLVER_URL: dirección del servicio gratuito (worker/) que abre enlaces CORTOS de Google Maps / Apple Maps.
+//   Vacía = solo se leen enlaces largos, coordenadas y búsquedas por nombre.
 export const GOOGLE_API_KEY = '';
+export const RESOLVER_URL = '';

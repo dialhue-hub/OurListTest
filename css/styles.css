@@ -244,3 +244,8 @@ body.is-test { --accent: #3D5A80; }
 .notfound a, .notfound button { color: var(--accent); font-weight: 600; text-decoration: underline; font-size: 13px; }
 
 .foot .hd { font-size: 11px; font-weight: 600; color: #4A8A63; background: color-mix(in srgb, #5E9C76 18%, var(--card)); border-radius: 99px; padding: 2px 8px; flex: none; }
+
+.lock { font-size: 44px; margin-bottom: 8px; }
+.welcome p + p { margin-top: 10px; }
+
+#toast { width: max-content; text-align: center; }

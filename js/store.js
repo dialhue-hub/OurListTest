@@ -47,6 +47,8 @@ export const me = () => {
 };
 export const other = () => profileIds().find(id => id !== me()) || null;
 export const isFull = () => profileIds().length >= 2;
+// Un teléfono sin identidad en un cuaderno que ya tiene dos personas NO puede entrar.
+export const blocked = () => !me() && isFull();
 export const takenColors = () => Object.entries(state.profiles).filter(([id]) => id !== me()).map(([, p]) => p.color);
 
 export function register({ name, color }) {
@@ -57,12 +59,6 @@ export function register({ name, color }) {
   localStorage.setItem(ME_KEY, id);
   commit();
   return id;
-}
-// Solo para recuperar la identidad en un teléfono nuevo cuando ya hay dos personas registradas.
-export function claim(id) {
-  if (!state.profiles[id]) return;
-  localStorage.setItem(ME_KEY, id);
-  emit();
 }
 export function updateMe({ name, color }) {
   const p = state.profiles[me()];

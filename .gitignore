@@ -1,3 +1,5 @@
 .DS_Store
 Thumbs.db
 _seed.html
+node_modules/
+.wrangler/

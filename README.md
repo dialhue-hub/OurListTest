@@ -44,3 +44,9 @@ Perfiles de dos personas con color · post-it · planes con mapa/estado/etiqueta
 - **Lugares:** con clave de Google Maps, búsqueda con Places API (New) y fotos. Sin clave, OpenStreetMap (Nominatim + Photon), enlaces largos de Google Maps o coordenadas, o solo el nombre.
 - **Clave de Google Maps:** va en `js/config.js` (`GOOGLE_API_KEY`). Es pública por diseño; se protege en Google Cloud con restricción por dominio (`https://dialhue-hub.github.io/*`) y limitada a Places API (New). Para pruebas locales también se lee de `localStorage['ourlist.gkey']`.
 - Las fotos no se guardan: se guarda el `place.id` y los nombres de foto se cachean 24 h (política de Google).
+
+## v0.3
+- **Solo dos personas:** un teléfono sin identidad en un cuaderno que ya tiene dos perfiles no puede entrar (pantalla "ya está completo", sin formularios ni navegación). Se quitó la opción de "reclamar" una identidad. La recuperación en teléfono nuevo llegará con la sincronización: la identidad se ligará a la cuenta de Google de cada persona y el cuaderno de Drive solo se comparte con esas dos cuentas.
+- **Enlaces de Maps:** `js/linkparse.js` lee (sin red) enlaces largos de Google Maps, Apple Maps (`?ll=`, `?q=`, `?address=`, `/place?coordinate=&name=`), Waze, OpenStreetMap, `geo:` y coordenadas; también acepta el texto que comparten las apps ("Nombre\nDirección\nenlace"). Los enlaces CORTOS (`maps.app.goo.gl`, `goo.gl/maps`, `maps.apple.com/p/…`) no traen el lugar y el navegador no puede abrirlos (CORS), así que los resuelve `worker/resolver.js`, un Cloudflare Worker gratuito (solo acepta peticiones de Our List y solo abre enlaces de Google, Apple y Waze). Su URL va en `js/config.js` → `RESOLVER_URL`.
+- Con clave de Google, el lugar leído del enlace se empareja con el lugar real de Google (por nombre y cercanía a las coordenadas) para traer sus fotos.
+- Despliegue del worker: `cd worker && npx wrangler login && npx wrangler deploy`.

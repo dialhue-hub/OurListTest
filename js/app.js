@@ -49,7 +49,7 @@ const root = $('#app');
 function render() {
   if (map) { map.remove(); map = null; }
   after = null;
-  if (!S.me()) { root.innerHTML = S.isFull() ? recoveryView() : setupView(); return; }
+  if (!S.me()) { root.innerHTML = S.blocked() ? blockedView() : setupView(); return; }
 
   const lists = S.state.lists;
   if (ui.tab !== 'home' && ui.tab !== 'settings' && !listById(ui.tab)) ui.tab = 'home';
@@ -84,11 +84,10 @@ function setupView() {
     <p class="hint center">Se crea un identificador único para ti en este teléfono. Cuando la otra persona entre desde el suyo, quedarán vinculados.</p>
   </form>`;
 }
-function recoveryView() {
-  const ids = S.profileIds();
-  return `<div class="welcome"><div><div class="logo">Our List</div><h1>Este cuaderno ya tiene dos personas</h1>
-    <p>Si ya estabas registrado y cambiaste de teléfono o borraste los datos, elige quién eres. Si no, necesitas que te inviten a otro cuaderno.</p></div>
-    <div>${ids.map(id => `<button class="bigpick" data-act="claim" data-id="${id}">${av(id)} Soy ${esc(prof(id).name)}</button>`).join('')}</div></div>`;
+function blockedView() {
+  return `<div class="welcome"><div><div class="logo">Our List</div><div class="lock">🔒</div><h1>Este cuaderno ya está completo</h1>
+    <p>Our List es de dos personas y ya están registradas, así que no se puede entrar desde este teléfono.</p>
+    <p>Si eres una de ellas y cambiaste de teléfono, podrás volver a entrar iniciando sesión con tu cuenta de Google cuando esté activa la sincronización.</p></div></div>`;
 }
 
 /* ============ inicio ============ */
@@ -304,8 +303,9 @@ function itemFormHTML(listId, id) {
     <form data-form="item" data-list="${listId}" data-id="${id || ''}" class="stack">
       <div class="field"><label>Título</label><input name="title" required value="${esc(it.title)}" placeholder="${t.place ? 'Ej. Desayuno en el mercado' : ''}"></div>
       ${t.place ? `<div class="field"><label>Lugar ${Geo.hasGoogle() ? '· Google Maps' : ''}</label>
-        <div class="row"><input id="pq" type="search" placeholder="Nombre, dirección o enlace de Google Maps" autocomplete="off" enterkeyhint="search" data-enter="place-search">
+        <div class="row"><input id="pq" type="search" placeholder="Busca por nombre o pega un enlace de Maps" autocomplete="off" enterkeyhint="search" data-enter="place-search">
         <button class="btn dark sm" type="button" data-act="place-search">Buscar</button></div>
+        <button class="btn sm" type="button" data-act="place-paste" style="align-self:flex-start">📋 Pegar enlace de Google Maps o Apple Maps</button>
         <div id="presults" class="results"></div><div id="pchip">${placeChipHTML()}</div></div>` : ''}
       ${t.link ? `<div class="field"><label>Enlace (opcional)</label><input name="link" type="url" value="${esc(it.link)}" placeholder="https://"></div>` : ''}
       ${t.date ? `<div class="field"><label>${esc(t.dateLabel)} (opcional)</label><input name="date" type="date" value="${esc(it.date)}"></div>` : ''}
@@ -366,8 +366,12 @@ function settingsView() {
       ${ot ? '' : '<button class="btn sm" data-act="invite">Invitar</button>'}</div></div>
 
     <div class="section-title">Lugares</div>
-    <div class="card"><div class="setting"><div>${Geo.hasGoogle() ? '🗺️ Google Maps conectado' : '🗺️ Búsqueda básica (OpenStreetMap)'}
-      <small>${Geo.hasGoogle() ? 'Búsqueda de lugares y fotos de Google Maps.' : 'Sin fotos y con menos lugares. Con una clave de Google Maps se activan las fotos.'}</small></div></div></div>
+    <div class="card">
+      <div class="setting"><div>${Geo.hasGoogle() ? '🗺️ Búsqueda y fotos de Google Maps' : '🗺️ Búsqueda básica (OpenStreetMap)'}
+        <small>${Geo.hasGoogle() ? 'Activo.' : 'Sin fotos y con menos lugares. Con una clave de Google Maps se activan las fotos.'}</small></div></div>
+      <div class="setting"><div>${Geo.hasResolver() ? '🔗 Enlaces cortos de Maps activos' : '🔗 Enlaces cortos de Maps: sin activar'}
+        <small>${Geo.hasResolver() ? 'Pega lo que copies desde Google Maps o Apple Maps.' : 'Los enlaces largos, las coordenadas y los nombres sí funcionan.'}</small></div></div>
+    </div>
 
     <div class="section-title">Sincronización</div>
     <div class="card"><div class="setting"><div>☁️ Google Drive<small>Todavía no conectado. Tus datos se guardan en este teléfono y funcionan sin conexión.</small></div></div></div>
@@ -408,7 +412,6 @@ const placeResultsHTML = (res, q, note = '') => `
 
 const acts = {
   tab: el => { ui.tab = el.dataset.tab; render(); scrollTo(0, 0); },
-  claim: el => { S.claim(el.dataset.id); ui.tab = 'home'; },
   mode: el => { ui.mode[el.dataset.list] = el.dataset.m; render(); },
   fstatus: el => { ui.status[el.dataset.list] = el.dataset.v; render(); },
   ftag: el => { const l = el.dataset.list; ui.tag[l] = ui.tag[l] === el.dataset.v ? '' : el.dataset.v; render(); },
@@ -457,16 +460,23 @@ const acts = {
   },
   'place-search': async () => {
     const q = $('#pq').value.trim(), box = $('#presults'); if (!q) return;
-    const link = Geo.parseMapsLink(q);
-    if (link) {
-      if (link.error) { box.innerHTML = `<div class="hint center">${esc(link.error)}</div>`; return; }
-      draft.results = [link.place]; acts['place-pick']({ dataset: { i: 0 } }); return;
-    }
     box.innerHTML = '<div class="hint center"><span class="spin">⏳</span> Buscando…</div>';
+    if (Geo.looksLikeLink(q) || Geo.extractLink(q)) {
+      const r = await Geo.resolveLink(q);
+      if (r.error) { draft.q = ''; box.innerHTML = `<div class="hint center">${esc(r.error)}</div>` + (r.code === 'resolver' ? '' : ''); return; }
+      draft.results = [r.place]; acts['place-pick']({ dataset: { i: 0 } }); toast('Lugar leído del enlace ✓'); return;
+    }
     try {
       const res = await Geo.searchPlaces(q); draft.results = res; draft.q = q;
       box.innerHTML = placeResultsHTML(res, q, Geo.warning());
     } catch { draft.results = []; draft.q = q; box.innerHTML = placeResultsHTML([], q, 'No pude buscar (¿sin conexión?).'); }
+  },
+  'place-paste': async () => {
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (!t) return toast('No hay nada copiado');
+      $('#pq').value = t; acts['place-search']();
+    } catch { toast('Mantén presionado en el cuadro y elige "Pegar"'); $('#pq').focus(); }
   },
   'place-pick': el => {
     draft.place = draft.results[+el.dataset.i];

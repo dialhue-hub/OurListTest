@@ -1,7 +1,10 @@
 // Búsqueda de lugares y fotos.
 //  - Con clave de Google (config.js o localStorage 'ourlist.gkey'): Google Places API (New) → mejor cobertura y fotos.
 //  - Sin clave: OpenStreetMap (Nominatim + Photon), sin fotos.
-import { GOOGLE_API_KEY } from './config.js';
+import { GOOGLE_API_KEY, RESOLVER_URL } from './config.js';
+import { extractUrl, parseUrl, parseCoordsText, hasCoords, looksLikeLink } from './linkparse.js';
+export { hasCoords, looksLikeLink };
+export const extractLink = t => extractUrl(t);
 
 export const key = () => { try { return localStorage.getItem('ourlist.gkey') || GOOGLE_API_KEY || ''; } catch { return GOOGLE_API_KEY || ''; } };
 export const hasGoogle = () => !!key();
@@ -10,22 +13,71 @@ const GP = 'https://places.googleapis.com/v1';
 let lastWarn = '';
 export const warning = () => lastWarn;
 
-/* ---------- Enlaces / coordenadas pegadas ---------- */
-export function parseMapsLink(q) {
-  q = q.trim();
-  const coords = q.match(/^\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*$/);
-  if (coords) return { place: { name: 'Ubicación', address: `${coords[1]}, ${coords[2]}`, lat: +coords[1], lng: +coords[2], source: 'link' } };
-  if (!/^https?:\/\//i.test(q)) return null;
-  let u; try { u = new URL(q); } catch { return null; }
-  if (/(^|\.)(maps\.app\.goo\.gl|goo\.gl)$/.test(u.hostname))
-    return { error: 'Ese es un enlace corto y el navegador no puede leerlo. Ábrelo, copia la dirección larga de la barra del navegador y pégala aquí. O busca el nombre del lugar.' };
-  if (!/google\./.test(u.hostname) || !/\/maps/.test(u.pathname + u.search)) return null;
-  const href = decodeURIComponent(q);
-  const m = href.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || href.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || href.match(/[?&](?:q|query|destination)=(-?\d+\.\d+),(-?\d+\.\d+)/);
-  const nameM = u.pathname.match(/\/place\/([^/]+)/);
-  const name = nameM ? decodeURIComponent(nameM[1]).replace(/\+/g, ' ') : (u.searchParams.get('q') || 'Lugar de Google Maps');
-  if (!m) return { error: 'No encontré coordenadas en ese enlace. Prueba buscando el nombre del lugar.' };
-  return { place: { name, address: '', lat: +m[1], lng: +m[2], source: 'link' } };
+/* ---------- Enlaces pegados (Google Maps, Apple Maps, Waze, coordenadas…) ---------- */
+export const resolverUrl = () => { try { return localStorage.getItem('ourlist.resolver') || RESOLVER_URL || ''; } catch { return RESOLVER_URL || ''; } };
+export const hasResolver = () => !!resolverUrl();
+
+const NEEDS_RESOLVER = 'Ese es un enlace corto: hay que abrirlo en internet para saber qué lugar es, y todavía no está activado el servicio que lo hace. Mientras tanto busca el lugar por nombre, o abre el enlace y copia la dirección larga de la barra del navegador.';
+
+async function viaResolver(url) {
+  const r = await fetch(`${resolverUrl()}?url=${encodeURIComponent(url)}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'error ' + r.status);
+  return j;
+}
+
+// Empareja un lugar leído de un enlace con el lugar real de Google (para tener sus fotos)
+async function googleMatch(place) {
+  const q = [place.name, place.address].filter(Boolean).join(', ');
+  if (!q) return null;
+  const body = { textQuery: q, languageCode: 'es', pageSize: 5 };
+  if (hasCoords(place)) body.locationBias = { circle: { center: { latitude: place.lat, longitude: place.lng }, radius: 250 } };
+  const r = await fetch(`${GP}/places:searchText`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key(), 'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location' },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) return null;
+  const list = ((await r.json()).places || []).map(p => ({
+    id: p.id, name: p.displayName?.text || place.name, address: p.formattedAddress || '',
+    lat: p.location?.latitude ?? null, lng: p.location?.longitude ?? null, source: 'google'
+  }));
+  if (!hasCoords(place)) return list[0] || null;
+  const dist = p => Math.hypot((p.lat - place.lat) * 111000, (p.lng - place.lng) * 111000 * Math.cos(place.lat * Math.PI / 180));
+  const best = list.filter(hasCoords).sort((a, b) => dist(a) - dist(b))[0];
+  return best && dist(best) < 400 ? best : null;
+}
+
+/** Texto pegado → { place } | { error } . Acepta enlaces de Google Maps / Apple Maps / Waze / OSM / geo: y coordenadas. */
+export async function resolveLink(text) {
+  text = String(text || '').trim();
+  const c = parseCoordsText(text);
+  if (c) return { place: { name: 'Ubicación', address: `${c.lat}, ${c.lng}`, ...c, source: 'link' } };
+  const ex = extractUrl(text);
+  if (!ex) return { error: 'No encontré un enlace en ese texto.' };
+  let r = parseUrl(ex.url);
+  if (!r) return { error: 'No reconocí ese enlace. Funciona con Google Maps, Apple Maps y Waze.' };
+
+  if (r.opaque) {
+    if (!hasResolver()) return { error: NEEDS_RESOLVER, code: 'resolver' };
+    try {
+      const j = await viaResolver(ex.url);
+      const fin = j.final ? parseUrl(j.final) || {} : {};
+      r = { ...r, ...fin, name: j.name || fin.name || r.name, address: j.address || fin.address || r.address,
+        lat: j.lat ?? fin.lat ?? r.lat, lng: j.lng ?? fin.lng ?? r.lng };
+    } catch (e) { return { error: `No pude abrir ese enlace (${e.message}). Prueba de nuevo o busca el lugar por nombre.` }; }
+  }
+
+  let place = {
+    name: r.name || ex.hint || (r.address ? r.address.split(',')[0] : '') || 'Lugar',
+    address: r.address || '', lat: r.lat ?? null, lng: r.lng ?? null, source: 'link'
+  };
+  if (hasGoogle()) { try { const g = await googleMatch(place); if (g) place = g; } catch {} }
+  else if (!hasCoords(place) && (r.name || r.address)) {
+    try { const o = (await osmSearch([r.name, r.address].filter(Boolean).join(', ')))[0]; if (o) place = { ...o, name: r.name || o.name }; } catch {}
+  }
+  if (!hasCoords(place) && !place.name) return { error: 'Ese enlace no trae un lugar que pueda leer.' };
+  return { place };
 }
 
 /* ---------- Búsqueda ---------- */
@@ -113,7 +165,6 @@ export const photoUrl = (name, w = 600) => `${GP}/${name}/media?maxWidthPx=${w}&
 
 /* ---------- Enlaces a Google Maps ---------- */
 const enc = encodeURIComponent;
-const hasCoords = p => p && p.lat != null && p.lng != null;
 export function directionsUrl(p) {
   if (p.id) return `https://www.google.com/maps/dir/?api=1&destination=${enc(p.name)}&destination_place_id=${p.id}`;
   if (hasCoords(p)) return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
@@ -125,4 +176,3 @@ export function viewUrl(p) {
   return `https://www.google.com/maps/search/?api=1&query=${enc(p.name)}`;
 }
 export const searchOnMapsUrl = q => `https://www.google.com/maps/search/?api=1&query=${enc(q)}`;
-export { hasCoords };
